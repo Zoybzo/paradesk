@@ -3,6 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import ScreenCaptureKit
+import Darwin
 
 struct CapturedWindowImage: Sendable {
     let data: Data
@@ -15,23 +16,93 @@ struct CapturedWindowImage: Sendable {
     let pid: Int
 }
 
+/// Resumes a checked continuation at most once from whichever of the operation or the
+/// timeout wins the race. Using a task group here would deadlock when the underlying
+/// ScreenCaptureKit call never invokes its completion handler; an unstructured race
+/// lets the timeout return a structured error and exit the CLI process instead of hanging.
+private final class SingleResumeBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var timer: DispatchSourceTimer?
+
+    init(_ continuation: CheckedContinuation<T, Error>) {
+        self.continuation = continuation
+    }
+
+    func attach(timer: DispatchSourceTimer) {
+        lock.lock()
+        if continuation == nil {
+            lock.unlock()
+            timer.cancel()
+            return
+        }
+        self.timer = timer
+        lock.unlock()
+    }
+
+    func resume(_ result: Result<T, Error>) {
+        lock.lock()
+        let pending = continuation
+        let activeTimer = timer
+        continuation = nil
+        timer = nil
+        lock.unlock()
+        activeTimer?.cancel()
+        pending?.resume(with: result)
+    }
+}
+
 func withTimeout<T: Sendable>(
     seconds: Double,
     label: String,
     operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            throw PError("timeout", "\(label) timed out after \(Int(seconds))s", exitCode: 5)
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+        let box = SingleResumeBox(continuation)
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + max(0.001, seconds))
+        timer.setEventHandler {
+            box.resume(.failure(PError("timeout", "\(label) timed out after \(Int(seconds))s", exitCode: 5)))
         }
-        guard let result = try await group.next() else {
-            throw PError("timeout", "\(label) produced no result", exitCode: 5)
+        box.attach(timer: timer)
+        timer.resume()
+        Task {
+            do {
+                let value = try await operation()
+                box.resume(.success(value))
+            } catch {
+                box.resume(.failure(error))
+            }
         }
-        group.cancelAll()
-        return result
     }
+}
+
+/// Cross-process advisory lock around ScreenCaptureKit capture.
+///
+/// macOS 26 (Tahoe) has a system bug where two live processes with the same code identity
+/// calling SCScreenshotManager.captureImage leave Swift continuations leaked forever
+/// ("SWIFT TASK CONTINUATION MISUSE"). The hang also happens if the first process has
+/// merely finished capturing but is still alive while the second starts capturing.
+/// paradesk-native is a one-shot CLI, so we acquire LOCK_EX before touching
+/// ScreenCaptureKit and intentionally keep the descriptor open until process exit;
+/// the kernel releases the flock only after the previous capture process is fully gone.
+/// Serializing the capture critical section avoids the deadlock; callers can still issue
+/// concurrent requests, and every non-ScreenCaptureKit action (AX tree, window listing,
+/// Chrome CDP, input) remains fully parallel.
+private func acquireScreenCaptureLockUntilProcessExit() throws {
+    let lockURL = FileManager.default.temporaryDirectory.appendingPathComponent("paradesk-screencapture.lock")
+    let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+    if fd < 0 {
+        throw PError("io_error", "failed to open ScreenCaptureKit lock file \(lockURL.path): errno \(errno)")
+    }
+    while flock(fd, LOCK_EX) != 0 {
+        if errno == EINTR { continue }
+        let code = errno
+        close(fd)
+        throw PError("io_error", "failed to acquire ScreenCaptureKit lock: errno \(code)")
+    }
+    // Intentionally no unlock/close: the lock is held for the remainder of this CLI process.
+    // (The descriptor is closed by the kernel at process termination.)
 }
 
 private func encodeImage(_ image: CGImage, format: String, quality: Double) throws -> Data {
@@ -67,6 +138,7 @@ func captureWindowImage(windowId: UInt32, format: String, quality: Double) async
 
     let normalizedFormat = (format == "jpeg" || format == "jpg") ? "jpeg" : "png"
 
+    try acquireScreenCaptureLockUntilProcessExit()
     return try await withTimeout(seconds: 12, label: "ScreenCaptureKit window \(windowId)") {
         let content: SCShareableContent
         do {
