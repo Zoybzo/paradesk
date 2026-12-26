@@ -782,13 +782,16 @@ export class CdpSessionManager {
       bytes: buffer.length,
       mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
     };
+    const dims = imageDimensions(buffer, format);
+    if (dims) {
+      out.width = dims.width;
+      out.height = dims.height;
+    }
     if (typeof action.out === 'string' && action.out.length > 0) {
       const target = path.resolve(action.out);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, buffer);
       out.path = target;
-      out.width = buffer.readUInt32BE(16);
-      out.height = buffer.readUInt32BE(20);
     } else {
       out.base64 = res.data;
     }
@@ -851,4 +854,49 @@ export class CdpSessionManager {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Best-effort image dimension parsing for PNG and JPEG screenshot payloads. */
+function imageDimensions(buffer: Buffer, format: 'png' | 'jpeg'): { width: number; height: number } | undefined {
+  if (format === 'png') {
+    if (buffer.length >= 24 && buffer.readUInt32BE(0) === 0x89504e47) {
+      const width = buffer.readUInt32BE(16);
+      const height = buffer.readUInt32BE(20);
+      if (width > 0 && height > 0) return { width, height };
+    }
+    return undefined;
+  }
+  // JPEG: walk markers until a Start-Of-Frame segment (SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15).
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return undefined;
+  let offset = 2;
+  while (offset + 9 < buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+    const marker = buffer[offset + 1];
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof) {
+      const height = buffer.readUInt16BE(offset + 5);
+      const width = buffer.readUInt16BE(offset + 7);
+      if (width > 0 && height > 0) return { width, height };
+      return undefined;
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const segmentLength = buffer.readUInt16BE(offset + 2);
+    if (segmentLength < 2) return undefined;
+    offset += 2 + segmentLength;
+  }
+  return undefined;
 }
