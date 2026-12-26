@@ -1,10 +1,28 @@
 {
   "name": "paradesk",
   "version": "0.2.0",
-  "private": true,
-  "description": "Parallel desktop execution engine for multi-agent workflows on macOS: Chrome CDP multi-tab + native window/AX/micro-timeslice engine.",
+  "description": "Parallel desktop execution engine for multi-agent workflows on macOS (Chrome CDP multi-tab + native ScreenCaptureKit/AX/PID + 50ms micro-timeslicing).",
   "type": "module",
-  "license": "MITNC-1.0",
+  "license": "LicenseRef-MITNC-1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zoybzo/paradesk.git"
+  },
+  "homepage": "https://github.com/Zoybzo/paradesk#readme",
+  "bugs": {
+    "url": "https://github.com/Zoybzo/paradesk/issues"
+  },
+  "keywords": [
+    "macos",
+    "ai-agents",
+    "computer-use",
+    "cdp",
+    "mcp",
+    "accessibility",
+    "screencapturekit",
+    "automation",
+    "parallel"
+  ],
   "bin": {
     "paradesk": "./dist/cli/index.js",
     "paradeskd": "./dist/daemon/index.js"

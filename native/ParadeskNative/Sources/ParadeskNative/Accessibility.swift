@@ -129,6 +129,9 @@ struct AXTreeCollection {
     let truncated: Bool
     let matched: Int
     let windowId: UInt32?
+    /// True when traversal started from one or more AXWindow roots rather than
+    /// the AXApplication fallback (which exposes only app/menu bar nodes).
+    let hasWindowRoot: Bool
     var manualAxAttempted: Bool = false
     var manualAxImproved: Bool = false
     var nodesBeforeManualAx: Int = 0
@@ -297,13 +300,15 @@ private func collectAXPass(pid: pid_t, app: AXUIElement, windowId: UInt32?, maxD
         // App element fallback has no single CG window id.
         resolvedWindowId = nil
     }
+    let hasWindowRoot = roots.contains { (axString($0, kAXRoleAttribute) ?? "") == "AXWindow" }
     return AXTreeCollection(
         nodes: state.nodes,
         elements: state.elements,
         visited: state.visited,
         truncated: state.truncated,
         matched: state.nodes.count,
-        windowId: resolvedWindowId
+        windowId: resolvedWindowId,
+        hasWindowRoot: hasWindowRoot
     )
 }
 
@@ -325,17 +330,24 @@ func collectAXTree(pid: pid_t, windowId: UInt32?, maxDepth: Int, maxNodes: Int, 
         firstError = error
     }
     let nodesBefore = first?.visited ?? 0
-    if let first, first.visited > 2, first.windowId != nil || windowId == nil {
+    // Only skip the manual unlock when we already have a real AXWindow tree.
+    // An application-level fallback that merely exposes menu bar nodes (>2)
+    // still deserves one unlock attempt, as Electron/Chromium shells can hide
+    // their window subtree until AXManualAccessibility/AXEnhancedUserInterface
+    // is requested.
+    if let first, first.visited > 2, first.hasWindowRoot {
         return first
     }
 
-    let unlocked = enableManualAccessibilityIfNeeded(pid: pid, appElement: app)
+    enableManualAccessibilityIfNeeded(pid: pid, appElement: app)
     usleep(80_000)
     do {
         var second = try collectAXPass(pid: pid, app: app, windowId: windowId, maxDepth: maxDepth, maxNodes: maxNodes, query: query)
-        second.manualAxAttempted = unlocked
+        second.manualAxAttempted = true
         second.nodesBeforeManualAx = nodesBefore
-        second.manualAxImproved = second.visited > nodesBefore || (first == nil && second.visited > 0)
+        second.manualAxImproved = second.visited > nodesBefore
+            || (second.hasWindowRoot && !(first?.hasWindowRoot ?? false))
+            || (first == nil && second.visited > 0)
         return second
     } catch {
         if let first { return first }

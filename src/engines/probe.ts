@@ -1,14 +1,14 @@
 import { execFile } from 'node:child_process';
 import { ErrorCodes, ParadeskError } from '../errors.js';
 import type { NativeBridge } from './native/bridge.js';
-import type { ProbeAppResult } from '../types.js';
+import type { NativeTreeInput, ProbeAppResult } from '../types.js';
 
 export interface ProbeAppInput {
   app: string;
   pid?: number;
 }
 
-interface RunningApp {
+export interface RunningApp {
   pid: number;
   name?: string;
   bundleId?: string;
@@ -40,21 +40,44 @@ function execText(command: string, args: string[], timeoutMs: number): Promise<s
   });
 }
 
-function matchApps(apps: RunningApp[], query: string, pid?: number): RunningApp[] {
+// Common product-name aliases for apps whose localized name or bundle id differs.
+const APP_QUERY_ALIASES: Record<string, string[]> = {
+  adrive: ['adrive', 'aliyun', 'aliyundrive', '阿里云盘'],
+  baidunetdisk: ['baidunetdisk', '百度网盘'],
+};
+
+/** Normalize app names/bundle ids so `BaiduNetdisk_mac`, `BaiduNetdisk-mac` and `.app` suffixes match. */
+function normalizeAppToken(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\.app$/, '')
+    .replace(/[_\s]+/g, '-');
+}
+
+function appTokens(query: string): string[] {
+  const base = normalizeAppToken(query);
+  if (!base) return [];
+  const aliases = APP_QUERY_ALIASES[base.replace(/-/g, '')] ?? APP_QUERY_ALIASES[base] ?? [];
+  return [...new Set([base, ...aliases.map(normalizeAppToken)])].filter(Boolean);
+}
+
+export function matchApps(apps: RunningApp[], query: string, pid?: number): RunningApp[] {
   if (pid !== undefined) return apps.filter((a) => a.pid === pid);
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const exact = apps.filter(
-    (a) => (a.bundleId ?? '').toLowerCase() === needle || (a.name ?? '').toLowerCase() === needle,
+  const tokens = appTokens(query);
+  if (tokens.length === 0) return [];
+  const normalized = apps.map((a) => ({
+    app: a,
+    name: normalizeAppToken(a.name ?? ''),
+    bundle: normalizeAppToken(a.bundleId ?? ''),
+  }));
+  const exact = normalized.filter(
+    ({ name, bundle }) => tokens.some((token) => bundle === token || name === token),
   );
-  if (exact.length > 0) return exact;
-  const stripped = needle.replace(/\.app$/, '');
-  const partial = apps.filter((a) => {
-    const name = (a.name ?? '').toLowerCase();
-    const bundle = (a.bundleId ?? '').toLowerCase();
-    return name === stripped || name.includes(stripped) || bundle.includes(stripped);
-  });
-  return partial;
+  if (exact.length > 0) return exact.map((n) => n.app);
+  return normalized
+    .filter(({ name, bundle }) => tokens.some((token) => name.includes(token) || bundle.includes(token)))
+    .map((n) => n.app);
 }
 
 /** Detect Chromium/Electron remote debugging flags from the process command line (read-only `ps`). */
@@ -168,11 +191,27 @@ export async function probeApp(input: ProbeAppInput, native: NativeBridge): Prom
     manualAxAttempted: false,
     actionableNodeCount: 0,
   };
+  const readTree = async (args: NativeTreeInput): Promise<TreeResult> =>
+    (await native.tree(args, { timeoutMs: 15_000 })) as unknown as TreeResult;
   try {
-    const tree = (await native.tree(
-      { pid: pids[0], ...(primary ? { windowId: Number(primary.windowId) } : {}), maxDepth: 6, maxNodes: 320 },
-      { timeoutMs: 15_000 },
-    )) as unknown as TreeResult;
+    let tree: TreeResult;
+    try {
+      tree = await readTree({
+        pid: pids[0],
+        ...(primary ? { windowId: Number(primary.windowId) } : {}),
+        maxDepth: 6,
+        maxNodes: 320,
+      });
+    } catch (windowErr) {
+      // Some apps (for example Qt/Electron shells without AX windows) expose a
+      // CG window that cannot be mapped to an AXWindow. Fall back to the
+      // application-level tree so manual-AX diagnostics and menu-bar-only
+      // content are still reported (readable stays false without an AXWindow).
+      const errShape = windowErr as { code?: string; details?: { nativeCode?: string } } | null;
+      const isWindowNotFound = errShape?.code === 'window_not_found' || errShape?.details?.nativeCode === 'window_not_found';
+      if (!primary || !isWindowNotFound) throw windowErr;
+      tree = await readTree({ pid: pids[0], maxDepth: 6, maxNodes: 320 });
+    }
     const nodeList = Array.isArray(tree.nodes) ? tree.nodes : [];
     const nodeCount = nodeList.length;
     // Menu bar items alone are not useful window automation. Require at least one

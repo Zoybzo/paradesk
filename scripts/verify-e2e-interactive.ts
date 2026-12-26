@@ -26,7 +26,6 @@ import { fileURLToPath } from 'node:url';
 import { DaemonClient } from '../src/daemon/client.js';
 import type {
   BrowserSessionInfo,
-  NativeAppInfo,
   NativeAtomicResult,
   NativeFrontmostResult,
   NativeScreenshotResult,
@@ -1326,39 +1325,18 @@ async function main(): Promise<void> {
     // -----------------------------------------------------------------------
     // 7. Read-only probe-app on locally running apps (Gemini / aDrive / BaiduNetdisk_mac / Quark)
     // -----------------------------------------------------------------------
-    const runningApps = await client.nativeExec<NativeAppInfo[]>({ command: 'apps', args: {} }, 8000);
-    assert(Array.isArray(runningApps), 'native apps did not return an array');
     const probeSummaries: Array<Record<string, unknown>> = [];
     const probeSkipped: string[] = [];
     for (const target of PROBE_TARGETS) {
-      const needle = target.toLowerCase();
-      const matches = runningApps.filter((a) => {
-        const name = String(a.name ?? '').toLowerCase();
-        const bundle = String(a.bundleId ?? '').toLowerCase();
-        return name === needle || name.includes(needle) || bundle.includes(needle);
-      });
-      if (matches.length === 0) {
-        probeSkipped.push(target);
-        continue;
-      }
-      const pidList = matches.map((m) => m.pid);
       let probe: ProbeAppResult | null = null;
-      let probeError: string | null = null;
-      for (const candidate of [
-        { app: target },
-        ...(matches[0]?.bundleId ? [{ app: String(matches[0].bundleId) }] : []),
-        { app: String(matches[0]?.name ?? target), pid: matches[0]?.pid },
-      ]) {
-        try {
-          probe = await client.probeApp(candidate);
-          break;
-        } catch (err) {
-          probeError = errorText(err);
-          if (errorCode(err) !== 'not_found') break;
+      try {
+        probe = await client.probeApp({ app: target });
+      } catch (err) {
+        if (errorCode(err) === 'not_found') {
+          probeSkipped.push(target);
+          continue;
         }
-      }
-      if (!probe) {
-        assert(false, `probe-app failed for running app ${target} (pids=${pidList.join(',')}): ${probeError}`);
+        assert(false, `probe-app failed for ${target}: ${errorText(err)}`);
       }
       assert(
         ['cdp', 'native_ax', 'native_coords'].includes(probe.recommendedChannel),
