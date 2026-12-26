@@ -189,6 +189,7 @@ describe('MCP stdio server', () => {
       'paradesk_native_apps',
       'paradesk_native_windows',
       'paradesk_native_tree',
+      'paradesk_probe_app',
       'paradesk_native_screenshot',
       'paradesk_native_action',
     ]);
@@ -196,6 +197,27 @@ describe('MCP stdio server', () => {
       expect(tool.description.length).toBeGreaterThan(10);
       expect(tool.inputSchema.type).toBe('object');
     }
+    const byName = new Map(list.result.tools.map((t: any) => [t.name, t]));
+    const browserSchema = byName.get('paradesk_browser_action').inputSchema;
+    expect(browserSchema.properties.action.enum).toEqual(expect.arrayContaining(['upload-file', 'press-key']));
+    expect(browserSchema.properties.files.type).toBe('array');
+    expect(browserSchema.properties.key.type).toBe('string');
+    const nativeSchema = byName.get('paradesk_native_action').inputSchema;
+    expect(nativeSchema.properties.command.enum).toEqual(
+      expect.arrayContaining(['scroll', 'press-key', 'wait']),
+    );
+    expect(nativeSchema.properties).toHaveProperty('dy');
+    expect(nativeSchema.properties).toHaveProperty('dx');
+    expect(nativeSchema.properties).toHaveProperty('unit');
+    expect(nativeSchema.properties).toHaveProperty('windowTitle');
+    expect(nativeSchema.properties).toHaveProperty('timeoutMs');
+    expect(nativeSchema.properties).toHaveProperty('pollMs');
+    expect(nativeSchema.required).toEqual(['command', 'pid']);
+    const treeSchema = byName.get('paradesk_native_tree').inputSchema;
+    expect(treeSchema.properties).toHaveProperty('noManualAx');
+    const probeSchema = byName.get('paradesk_probe_app').inputSchema;
+    expect(probeSchema.required).toEqual(['app']);
+    expect(probeSchema.properties).toHaveProperty('pid');
 
     // Protocol only on stdout: notification must not have produced a response.
     const ping = await client.request('ping');
@@ -209,7 +231,7 @@ describe('MCP stdio server', () => {
     expect(statusRes.result.content[0].type).toBe('text');
     const status = JSON.parse(statusRes.result.content[0].text);
     expect(status.ok).toBe(true);
-    expect(status.version).toBe('0.1.0');
+    expect(status.version).toBe('0.2.0');
     expect(status.sessions).toEqual([]);
     expect(status.locks.windowStats).toBeDefined();
     expect(status.locks.microSlice).toBeDefined();
@@ -229,6 +251,94 @@ describe('MCP stdio server', () => {
     const badArgs = await client.callTool('paradesk_browser_action', { sessionId: 'whatever', action: 'click' });
     expect(badArgs.result.isError).toBe(true);
     expect(JSON.parse(badArgs.result.content[0].text).error.code).toBe('invalid_request');
+
+    // v0.2 browser actions: argument validation happens in the MCP layer.
+    const uploadMissing = await client.callTool('paradesk_browser_action', {
+      sessionId: 'whatever',
+      action: 'upload-file',
+      selector: '#uploader',
+    });
+    expect(uploadMissing.result.isError).toBe(true);
+    expect(JSON.parse(uploadMissing.result.content[0].text).error.code).toBe('invalid_request');
+    const uploadBadFiles = await client.callTool('paradesk_browser_action', {
+      sessionId: 'whatever',
+      action: 'upload-file',
+      selector: '#uploader',
+      files: [],
+    });
+    expect(JSON.parse(uploadBadFiles.result.content[0].text).error.code).toBe('invalid_request');
+    const pressNoKey = await client.callTool('paradesk_browser_action', {
+      sessionId: 'whatever',
+      action: 'press-key',
+    });
+    expect(JSON.parse(pressNoKey.result.content[0].text).error.code).toBe('invalid_request');
+    const pressValidShape = await client.callTool('paradesk_browser_action', {
+      sessionId: 'whatever',
+      action: 'press-key',
+      key: 'Enter',
+    });
+    expect(JSON.parse(pressValidShape.result.content[0].text).error.code).toBe('unknown_session');
+    const uploadValidShape = await client.callTool('paradesk_browser_action', {
+      sessionId: 'whatever',
+      action: 'upload-file',
+      selector: '#uploader',
+      files: ['/tmp/example.txt'],
+    });
+    expect(JSON.parse(uploadValidShape.result.content[0].text).error.code).toBe('unknown_session');
+
+    // v0.2 native actions: wait requires text/windowTitle and does not require windowId;
+    // scroll/press-key require windowId and numeric/string parameters.
+    const nativeWaitMissing = await client.callTool('paradesk_native_action', { command: 'wait', pid: 1 });
+    expect(nativeWaitMissing.result.isError).toBe(true);
+    expect(JSON.parse(nativeWaitMissing.result.content[0].text).error.code).toBe('invalid_request');
+    const nativeWaitOkShape = await client.callTool('paradesk_native_action', {
+      command: 'wait',
+      pid: 999999,
+      text: 'Clicks: 3',
+      timeoutMs: 50,
+      pollMs: 20,
+    });
+    expect(nativeWaitOkShape.result.isError).toBe(true);
+    expect(JSON.parse(nativeWaitOkShape.result.content[0].text).error.code).not.toBe('invalid_request');
+    const nativeScrollBad = await client.callTool('paradesk_native_action', {
+      command: 'scroll',
+      pid: 1,
+      windowId: 1,
+      x: 10,
+      y: 10,
+    });
+    expect(JSON.parse(nativeScrollBad.result.content[0].text).error.code).toBe('invalid_request');
+    const nativePressNoWindow = await client.callTool('paradesk_native_action', {
+      command: 'press-key',
+      pid: 1,
+      key: 'Enter',
+    });
+    expect(JSON.parse(nativePressNoWindow.result.content[0].text).error.code).toBe('invalid_request');
+    const nativePressOkShape = await client.callTool('paradesk_native_action', {
+      command: 'press-key',
+      pid: 999999,
+      windowId: 1,
+      key: 'Enter',
+    });
+    const nativePressBody = JSON.parse(nativePressOkShape.result.content[0].text);
+    expect(nativePressBody.error?.code).not.toBe('invalid_request');
+    const nativeScrollOkShape = await client.callTool('paradesk_native_action', {
+      command: 'scroll',
+      pid: 999999,
+      windowId: 1,
+      x: 10,
+      y: 10,
+      dy: -40,
+      dx: 0,
+      unit: 'pixel',
+    });
+    const nativeScrollBody = JSON.parse(nativeScrollOkShape.result.content[0].text);
+    expect(nativeScrollBody.error?.code).not.toBe('invalid_request');
+
+    // probe-app requires an app name/bundle id.
+    const probeMissing = await client.callTool('paradesk_probe_app', {});
+    expect(probeMissing.result.isError).toBe(true);
+    expect(JSON.parse(probeMissing.result.content[0].text).error.code).toBe('invalid_request');
 
     // Unknown session -> structured unknown_session tool error from the daemon.
     const badClose = await client.callTool('paradesk_browser_close', { sessionId: 'nope' });

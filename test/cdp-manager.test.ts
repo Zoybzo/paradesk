@@ -1,5 +1,8 @@
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CdpSessionManager } from '../src/engines/cdp/manager.js';
@@ -178,6 +181,35 @@ class MockCdpServer {
         finish({ result: { result: { type: typeof value, value } } });
         return;
       }
+      case 'DOM.getDocument': {
+        const target = this.targetBySession(cmd.sessionId);
+        if (!target) {
+          finish({ error: { code: -32000, message: 'Cannot get document: missing session' } });
+          return;
+        }
+        finish({ result: { root: { nodeId: 1 } } });
+        return;
+      }
+      case 'DOM.querySelector': {
+        const target = this.targetBySession(cmd.sessionId);
+        if (!target) {
+          finish({ error: { code: -32000, message: 'Cannot query selector: missing session' } });
+          return;
+        }
+        const selector = String(params.selector ?? '');
+        finish({ result: { nodeId: selector === '#missing' ? 0 : 42 } });
+        return;
+      }
+      case 'DOM.setFileInputFiles': {
+        const target = this.targetBySession(cmd.sessionId);
+        if (!target) {
+          finish({ error: { code: -32000, message: 'Cannot set files: missing session' } });
+          return;
+        }
+        finish({ result: {} });
+        return;
+      }
+      case 'Input.dispatchKeyEvent':
       case 'Page.enable':
       case 'Runtime.enable':
       case 'DOM.enable':
@@ -396,6 +428,78 @@ describe('CdpSessionManager (mock CDP)', () => {
     expect(new Set(evalCommands.map((c) => c.id)).size).toBe(4);
     for (const cmd of evalCommands) expect(cmd.sessionId).toBe(info.cdpSessionId);
     expect(manager.getSession(info.sessionId)?.actions).toBe(4);
+  });
+
+  it('upload-file attaches real files to <input type=file> in the owned background tab without focusing it', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'paradesk-upload-test-'));
+    const fileA = path.join(dir, 'a.txt');
+    await fs.writeFile(fileA, 'hello-upload');
+    try {
+      mock.evaluateHandler = (expression) => {
+        if (expression.includes('el.tagName')) return { tag: 'INPUT', type: 'file' };
+        return expression;
+      };
+      const info = await manager.openSession({ workerId: 'worker-upload', url: 'https://example.test/form' });
+      const before = mock.commands.length;
+      const result = await manager.act(info.sessionId, { action: 'upload-file', selector: '#uploader', files: [fileA] });
+      expect(result.uploaded).toBe(true);
+      expect(result.selector).toBe('#uploader');
+      expect(result.files).toEqual([fileA]);
+
+      const cmds = mock.commands.slice(before);
+      const getDoc = cmds.find((c) => c.method === 'DOM.getDocument');
+      expect(getDoc?.params).toMatchObject({ depth: -1 });
+      expect(getDoc?.sessionId).toBe(info.cdpSessionId);
+      const query = cmds.find((c) => c.method === 'DOM.querySelector');
+      expect(query?.params).toEqual({ nodeId: 1, selector: '#uploader' });
+      expect(query?.sessionId).toBe(info.cdpSessionId);
+      const setFiles = cmds.find((c) => c.method === 'DOM.setFileInputFiles');
+      expect(setFiles?.params).toEqual({ nodeId: 42, files: [fileA] });
+      expect(setFiles?.sessionId).toBe(info.cdpSessionId);
+      for (const cmd of cmds) expect(cmd.sessionId).toBe(info.cdpSessionId);
+      expect(cmds.some((c) => c.method === 'Page.bringToFront' || c.method === 'Target.activateTarget')).toBe(false);
+      expect(mock.targets.size).toBe(1);
+
+      // Missing file, missing selector, and non-file inputs are rejected.
+      await expectError(manager.act(info.sessionId, { action: 'upload-file', selector: '#uploader', files: [path.join(dir, 'nope.txt')] }), ErrorCodes.NOT_FOUND);
+      mock.evaluateHandler = (expression) => {
+        if (expression.includes('el.tagName')) return { tag: 'INPUT', type: 'text' };
+        return expression;
+      };
+      await expectError(manager.act(info.sessionId, { action: 'upload-file', selector: '#notfile', files: [fileA] }), ErrorCodes.INVALID_REQUEST);
+      mock.evaluateHandler = (expression) => (expression.includes('el.tagName') ? null : expression);
+      await expectError(manager.act(info.sessionId, { action: 'upload-file', selector: '#missing', files: [fileA] }), ErrorCodes.ELEMENT_NOT_FOUND);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('press-key dispatches keyDown/keyUp with modifiers to the owned background tab only', async () => {
+    const info = await manager.openSession({ workerId: 'worker-key', url: 'https://example.test/form' });
+    const before = mock.commands.length;
+    const enter = await manager.act(info.sessionId, { action: 'press-key', key: 'Enter' });
+    expect(enter.key).toBe('Enter');
+    expect(enter.windowsVirtualKeyCode).toBe(13);
+    const enterCmds = mock.commands.slice(before).filter((c) => c.method === 'Input.dispatchKeyEvent');
+    expect(enterCmds.map((c) => c.params?.type)).toEqual(['keyDown', 'keyUp']);
+    expect(enterCmds[0].params).toMatchObject({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 0 });
+    expect(enterCmds[0].params?.text).toBe('\r');
+    for (const cmd of enterCmds) expect(cmd.sessionId).toBe(info.cdpSessionId);
+
+    const beforeCombo = mock.commands.length;
+    const combo = await manager.act(info.sessionId, { action: 'press-key', key: 'cmd+shift+p' });
+    expect(combo.key).toBe('cmd+shift+p');
+    expect(combo.windowsVirtualKeyCode).toBe(80);
+    const comboCmds = mock.commands.slice(beforeCombo).filter((c) => c.method === 'Input.dispatchKeyEvent');
+    expect(comboCmds).toHaveLength(2);
+    expect(comboCmds[0].params?.type).toBe('rawKeyDown');
+    expect(comboCmds[0].params?.modifiers).toBe(8 | 4); // meta + shift
+    expect(comboCmds[0].params?.text).toBeUndefined();
+    for (const cmd of comboCmds) expect(cmd.sessionId).toBe(info.cdpSessionId);
+    expect(mock.commands.some((c) => c.method === 'Page.bringToFront' || c.method === 'Target.activateTarget')).toBe(false);
+
+    await expectError(manager.act(info.sessionId, { action: 'press-key', key: '   ' }), ErrorCodes.INVALID_REQUEST);
+    await expectError(manager.act(info.sessionId, { action: 'press-key', key: 'bogus-key' }), ErrorCodes.INVALID_REQUEST);
   });
 
   it('rolls back the created tab when attach fails and closes all owned tabs on TTL / shutdown', async () => {
