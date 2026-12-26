@@ -256,31 +256,31 @@ Test Files  3 passed (3)
 Tests       12 passed (12)
 ```
 
-### `npm run verify:chrome`（run `37172a6b`）
+### `npm run verify:chrome`（run `0905249d`）
 
 - 3 个 Worker 通过 `paradeskd` 并发打开 3 个 Chrome 后台 Tab，本地测试页各自输入独特 marker、点击按钮、等待 JS `setInterval` 计数推进并并行截图。
-- **真并行**：总墙钟 **1161.3ms**，串行动作耗时之和 **3424.9ms**，比例 **0.339**；运行中最大并发 Worker 数 **3**（测试用 barrier 强制重叠）。
-- **后台不冻结**：3 个 Tab 计数分别 2→15、1→16、3→16（目标 12/11/12）；`document.visibilityState` 均为 `visible`，`document.hasFocus()` 为 true（`Emulation.setFocusEmulationEnabled` 生效）。
-- **互不串内容**：每个 Tab 的 DOM snapshot 只包含自己的 marker；3 张 2400×1770 PNG（49–50KB，耗时 130.8 / 97.6 / 166.3ms）保存在 `.paradesk-test-artifacts/chrome-worker-{1,2,3}.png`。
-- **不抢焦点**：前台监控 9 次采样，0 次变化，0 次观察到 Chrome，始终 `Orca`（pid 7118）。
+- **真并行**：总墙钟 **1365.5ms**，串行动作耗时之和 **3956.4ms**，比例 **0.345**（timeSaved 2590.9ms）；运行中最大并发 Worker 数 **3**（测试用 barrier 强制重叠）。
+- **后台不冻结**：3 个 Tab 计数分别 4→19（目标 12）、1→18（目标 11）、2→16（目标 10）；`document.visibilityState` 均为 `visible`，`document.hasFocus()` 为 true（`Emulation.setFocusEmulationEnabled` 生效）。
+- **互不串内容**：每个 Tab 的 DOM snapshot 只包含自己的 marker；3 张 2400×1770 PNG（50,990 / 51,321 / 49,897 bytes，耗时 274.4 / 379.3 / 312.9ms）保存在 `.paradesk-test-artifacts/chrome-worker-{1,2,3}.png`。
+- **不抢焦点**：前台监控 12 次采样，0 次变化，0 次观察到 Chrome，始终 `Orca`（pid 7118）。
 - **既有 Tab 未受影响**：测试前后 Chrome 均恰有 2 个既有 Gemini Tab，ID 集合完全一致；新建的 3 个 Tab 全部被关闭，daemon 最终 `sessions=0`、`ownedTabs=0`。
 
-### `npm run verify:cross-app`（run `2a33b5dc`）
+### `npm run verify:cross-app`（run `81f41d5e`）
 
 同一时间窗内并发 3 个 Worker：Chrome 后台 Tab（本地测试页输入 marker、计数、截图）+ 两个原生 Worker 对本机正在运行的 **Gemini.app**（pid 14538，window 60291）与 **Finder/访达**（pid 5149，window 66152，仅可见 AX 窗口；夸克/百度网盘等窗口因无 AX 窗口被预检跳过并记录）执行只读 `ScreenCaptureKit` 截窗、`AXUIElement` 读树与 `atomic-paste --dry-run`。
 
 - **权限**：`accessibility=true`、`screenRecording=true`、SkyLight 全部 3 个符号探测成功（`_SLPSSetFrontProcessWithOptions`、`SLEventPostToPid`、`SLPSPostEventRecordTo`）。
-- **并发耗时**：总墙钟 1116ms，并发工作窗口 958ms（串行工作之和 2098.3ms，加速比 **2.19×**），最大并发 Worker **3**；Chrome Worker 471.4ms（计数 1→10，2400×1770，57KB）；Gemini 670.1ms（截图 2056×1730 / 771,602 bytes / 579.3ms + AX 树 29 节点 / 266ms + dry-run）；Finder 956.8ms（截图 1840×872 / 403,361 bytes / 836.3ms + AX 树 7 节点 / 238.6ms + dry-run）。
-- **微时间片**：两次 dry-run `sliceWithinBudget=true`、`clipboardRestored=true`、`clipboardContentMatchesOriginal=true`、`focusRestored=true`，原生内部耗时 3.37ms / 7.60ms（RPC 端到端 90.3ms / 120.4ms，含进程启动与微锁排队），均 ≤ 50ms。
-- **焦点**：11 次采样 0 次变化、0 次 Chrome，前后均为 `Orca (pid 7118)`。
+- **并发耗时**：总墙钟 972.8ms，并发工作窗口 847.2ms（串行工作之和 2129.5ms，加速比 **2.51×**），最大并发 Worker **3**；Chrome Worker 757.9ms（计数 0→13，2400×1770，56,588 bytes）；Gemini 524.8ms（截图 2056×1730 / 771,602 bytes / 446ms + AX 树 29 节点 / 215.5ms + dry-run）；Finder 846.8ms（截图 1840×872 / 403,361 bytes / 707.3ms + AX 树 7 节点 / 231.2ms + dry-run）。
+- **微时间片**：两次 dry-run `sliceWithinBudget=true`、`clipboardRestored=true`、`clipboardContentMatchesOriginal=true`、`focusRestored=true`，原生内部耗时 1.57ms / 1.02ms（RPC 端到端 78.3ms / 139.4ms，含进程启动与微锁排队），均 ≤ 50ms。
+- **焦点**：8 次采样 0 次变化、0 次 Chrome，前后均为 `Orca (pid 7118)`。
 - **剪贴板**：前后文本长度 30、SHA-256 前缀 `f1ddbfe5981c04d3` 完全一致。
 - **Chrome Tab**：before=2 / after=2，既有 Tab 未动，自建 Tab 已关闭。
-- 产物：`.paradesk-test-artifacts/cross-app-verify-2a33b5dc.json` 及对应 PNG。
+- 产物：`.paradesk-test-artifacts/cross-app-verify-81f41d5e.json` 及对应 PNG。
 
 ### 已知限制与说明
 
 - **macOS 26 ScreenCaptureKit 同身份并发问题**：本机实测发现多个 `paradesk-native` 进程（同一二进制/签名身份）同时对不同窗口调用 `SCScreenshotManager.captureImage` 时，系统会卡死并触发 `SWIFT TASK CONTINUATION MISUSE`。`ScreenCapture.swift` 使用跨进程 `flock` 只串行化 **实际图像抓取临界区** 并带超时保护，避免挂死；AX 读树、CDP、dry-run 等仍然并行。本环境跨 App 测试墙钟因此约 1.1s，仍显著快于串行总和（2.1s）。如需更高截图并发，可为不同 Worker 使用不同签名的 helper 副本（未在本次 MVP 范围）。
-- **显示器休眠/锁屏**：ScreenCaptureKit 在显示器休眠时失败（`SCStreamError -3811`）；跨 App 脚本用 `caffeinate -d -u` 防止/唤醒，若仍处于锁屏会标记 `screen_locked` 限制并给出 `PARTIAL PASS`。本次最终验收（2a33b5dc）桌面处于解锁状态，为完整 PASS。
+- **显示器休眠/锁屏**：ScreenCaptureKit 在显示器休眠时失败（`SCStreamError -3811`）；跨 App 脚本用 `caffeinate -d -u` 防止/唤醒，若仍处于锁屏会标记 `screen_locked` 限制并给出 `PARTIAL PASS`。本次最终验收（81f41d5e）桌面处于解锁状态，基线为真实前台 App（Orca），为完整 PASS。
 - **Electron 应用**（如网盘客户端）：若其暴露 CDP 端口，可直接用同一 CDP 客户端/Manager 模式接入；默认 MVP 的 Engine A 指向 Chrome 9222，Engine B 通过原生窗口/AX 操作任意 App。
 - **CLI / MCP 对二进制定位**：默认自动寻找 `dist/bin/paradesk-native`、`.build/release`、`.build/debug`；自定义路径可设 `PARADESK_NATIVE_BIN`。
 
