@@ -295,36 +295,36 @@ Test Files  4 passed (4)
 Tests       19 passed (19)
 ```
 
-### `npm run verify:e2e-interactive`（run `3560124d`）
+### `npm run verify:e2e-interactive`（run `29e29b82`）
 
 2 个独立 PID 的后台 `ParadeskTestWindow`（真实 AppKit 窗口：`input-field`、`Increment` 按钮、`NSScrollView`、按键监听，实时原子写入状态文件）+ 1 个 Chrome 后台 Tab（输入框、Enter 提交监听、`<input type="file" id="uploader">`、JS 计数器）在同一时间窗内由 3 个 Worker 真实交互：
 
-- **真并发**：3 个 Worker 同时（barrier 强制重叠）执行，`maxConcurrent = 3`；墙钟 **775.09ms** vs 串行和 **1749.43ms**（加速比 **2.26×**；worker 耗时 native-1 774.77ms / native-2 685.05ms / chrome 289.62ms）。
-- **Chrome Worker（289.62ms）**：后台 Tab 输入 marker → `press-key Enter` 提交（DOM 状态 `submitted`）→ `upload-file` 免弹窗上传临时文件（DOM 显示 `name=paradesk-e2e-upload-3560124d.txt;size=286` 与 SHA-256，`enterCount=1`）→ 计数 6→13 → 后台截图 2400×1770 / 85,069 bytes。
-- **Native Worker 1（774.77ms，测试窗 1）**：`tree`（17 节点）→ `set-value` 写入 `worker-1-payload` → `click Increment` 3 次 → `scroll`（`scrollY=120`）→ `press-key Enter`（`lastKey=enter`）→ `wait --text "Clicks: 3"` 命中（34.04ms / 1 poll）→ 截图 920×824 / 148,474 bytes。外部状态文件铁证：`text=worker-1-payload, clicks=3, scrollY=120, lastKey=enter`。
-- **Native Worker 2（685.05ms，测试窗 2）**：同时 `tree` → `set-value` 写入 `worker-2-payload` → `click Increment` 2 次 → `scroll`（`scrollY=120`）→ `atomic-paste --dry-run`（常驻模式 `durationMs=1.27`，剪贴板恢复）→ 截图 920×824 / 148,855 bytes。外部状态文件铁证：`text=worker-2-payload, clicks=2, scrollY=120, lastKey=""`。两个窗口状态完全隔离、互不串台。
-- **常驻 vs 逐次冷启动延迟**：`atomic-paste --dry-run` 端到端 RPC 延迟（各 5 次）`persistent` 中位 **1.77ms**（样本 1.97/1.80/1.52/1.77/1.59ms）vs `PARADESK_NATIVE_MODE=oneshot` 中位 **55.07ms**（样本 64.85/53.28/54.95/55.07/58.66ms），**31.11×** 更快，每次节省约 **53.3ms**；常驻进程内同时多路复用真实交互请求与微时间片。
-- **0 抢焦点**：全程 71 次 `frontmostApplication` 采样，0 次变化，0 次观察到 Chrome/测试窗，基线=结束=`loginwindow (pid 1071)`（锁屏环境）。
+- **真并发**：3 个 Worker 同时（barrier 强制重叠）执行，`maxConcurrent = 3`；墙钟 **670.42ms** vs 串行和 **1456.21ms**（加速比 **2.17×**；worker 耗时 native-1 670.42ms / native-2 583.86ms / chrome 201.94ms）。
+- **Chrome Worker（201.94ms）**：后台 Tab 输入 marker → `press-key Enter` 提交（DOM 状态 `submitted`）→ `upload-file` 免弹窗上传临时文件（DOM 显示 `name=paradesk-e2e-upload-29e29b82.txt;size=286` 与 SHA-256，`enterCount=1`）→ 计数 3→10 → 后台截图 2400×1770 / 85,796 bytes。
+- **Native Worker 1（670.42ms，测试窗 1）**：`tree`（17 节点）→ `set-value` 写入 `worker-1-payload` → `click Increment` 3 次 → `scroll`（`scrollY=120`）→ `press-key Enter`（`lastKey=enter`）→ `wait --text "Clicks: 3"` 命中（31.54ms / 1 poll）→ 截图 920×824 / 148,335 bytes。外部状态文件铁证：`text=worker-1-payload, clicks=3, scrollY=120, lastKey=enter`。
+- **Native Worker 2（583.86ms，测试窗 2）**：同时 `tree` → `set-value` 写入 `worker-2-payload` → `click Increment` 2 次 → `scroll`（`scrollY=120`）→ `atomic-paste --dry-run`（常驻模式 `durationMs=1.14`，剪贴板恢复）→ 截图 920×824 / 148,981 bytes。外部状态文件铁证：`text=worker-2-payload, clicks=2, scrollY=120, lastKey=""`。两个窗口状态完全隔离、互不串台。
+- **常驻 vs 逐次冷启动延迟**：`atomic-paste --dry-run` 端到端 RPC 延迟（各 5 次）`persistent` 中位 **1.75ms**（样本 2.59/1.51/1.75/1.61/2.02ms）vs `PARADESK_NATIVE_MODE=oneshot` 中位 **66.27ms**（样本 75.46/72.63/66.27/55.51/58.07ms），**37.87×** 更快，每次节省约 **64.52ms**；常驻进程内同时多路复用真实交互请求与微时间片。
+- **0 抢焦点**：全程 75 次 `frontmostApplication` 采样，0 次变化，0 次观察到 Chrome/测试窗，基线=结束=`loginwindow (pid 1071)`（锁屏环境）。
 - **剪贴板**：前后 SHA-256 一致（`f1ddbfe5981c04d3…`），dry-run 临时写入并恢复验证通过。
-- **0 残留**：2 个测试窗进程均已终止（One pid=59498 / window 70950，Two pid=59500 / window 70952）、临时文件/目录与 Chrome 自建 Tab 全部清理，Chrome 既有 Tab before=2 / after=2 且 ID 不变；`cleanup.ok=true`。产物：`.paradesk-test-artifacts/e2e-interactive-3560124d/`（chrome-background-tab.png、native-window-1.png、native-window-2.png）。
+- **0 残留**：2 个测试窗进程均已终止（One pid=59916 / window 70968，Two pid=59918 / window 70970）、临时文件/目录与 Chrome 自建 Tab 全部清理，Chrome 既有 Tab before=2 / after=2 且 ID 不变；`cleanup.ok=true`。产物：`.paradesk-test-artifacts/e2e-interactive-29e29b82/`（chrome-background-tab.png、native-window-1.png、native-window-2.png）。
 - **本机 App 只读 `probe-app`**：运行中的 `Gemini`（pids=[14538]，windows=1 primary=60291，无 CDP 端口）在锁屏环境下 AX 仅暴露菜单栏/应用节点、无 AXWindow：首次读取已有 225 节点故未触发 manual 重读（`manualAxAttempted=false`、`manualAxImproved=false`），因无 `AXWindow` 判为 `readable=false`，推荐 **`native_coords`**；`Quark`（5 个窗口，无 CDP）AX 0→0 节点，推荐 **`native_coords`**；`aDrive`、`BaiduNetdisk_mac` 未运行，已如实跳过。解锁桌面下 `probe-app` 会按真实窗口 AX 树（含 `AXManualAccessibility` 解锁后的 Electron 壳）重新判定推荐通道。
 
 ### `npm run verify:chrome`
 
 - 3 个 Worker 通过 `paradeskd` 并发打开 3 个 Chrome 后台 Tab，本地测试页各自输入独特 marker、点击按钮、等待 JS `setInterval` 计数推进并并行截图。
-- **真并行**：总墙钟 **1021.2ms**，串行和 **3057.7ms**，比例 **0.334**；最大并发 Worker **3**（barrier 强制重叠）。
+- **真并行**：总墙钟 **929.7ms**，串行和 **2751.5ms**，比例 **0.338**；最大并发 Worker **3**（barrier 强制重叠）。
 - 3 个 Tab 后台均 `visibilityState=visible`、`hasFocus=true`，计数推进、DOM 内容互不串台；3 张 2400×1770 PNG 保存于 `.paradesk-test-artifacts/`。
-- **不抢焦点**：24 次采样 0 次变化，0 次观察到 Chrome（锁屏基线与结束均为 `loginwindow`）。
+- **不抢焦点**：21 次采样 0 次变化，0 次观察到 Chrome（锁屏基线与结束均为 `loginwindow`）。
 - **既有 Tab 未受影响**：before=2 / after=2，既有 Tab ID 集合完全一致；自建 3 个 Tab 全部关闭，daemon 最终 `sessions=0`、`ownedTabs=0`。
 
-### `npm run verify:cross-app`（run `0b72747e`）
+### `npm run verify:cross-app`（run `9bfedb61`）
 
 同一时间窗内并发 3 个 Worker：Chrome 后台 Tab（本地测试页输入 marker、计数、截图）+ 两个原生 Worker 对 **Gemini.app**（pid 14538，窗口 60291）与 **Finder/访达**（pid 5149，窗口 66152）执行只读 `ScreenCaptureKit` 截窗、`AXUIElement` 读树与 `atomic-paste --dry-run`。
 
 - **权限**：`accessibility=true`、`screenRecording=true`、SkyLight 全部 3 个符号探测成功。
-- **并发**：3 个 Worker 真并发（barrier），Chrome Tab 计数推进、截图、AX 树（Gemini 80 节点、Finder 12 节点）、两次 dry-run 均 `sliceWithinBudget=true`、`clipboardRestored=true`、`clipboardContentMatchesOriginal=true`、`focusRestored=true`，原生内部耗时远小于 50ms 预算。
+- **并发**：3 个 Worker 真并发（barrier），总墙钟 635.4ms、并发工作 461ms、串行和 1252.4ms，加速比 **2.72×**；Chrome Worker 459.8ms（计数 0→9，截图 56,849 bytes）；Gemini 397ms（AX 80 节点，截图 771,469 bytes，dry-run 0.75ms）；Finder 395.6ms（AX 12 节点，截图 403,362 bytes，dry-run 1.46ms）；两次 dry-run 均 `sliceWithinBudget=true`、`clipboardRestored=true`、`clipboardContentMatchesOriginal=true`、`focusRestored=true`。
 - **焦点/剪贴板/Tab**：19 次采样 0 次变化（锁屏基线 `loginwindow`），剪贴板 SHA-256 前缀 `f1ddbfe5981c04d3` 不变，Chrome Tab before=2 / after=2 且既有 Tab 未动，自建 Tab 已关闭。因锁屏写入 `limitations: screen_locked`，整体 `PARTIAL PASS`（返回 0，桌面解锁后重跑为完整 PASS）。
-- 产物：`.paradesk-test-artifacts/cross-app-verify-0b72747e.json` 及对应 PNG。
+- 产物：`.paradesk-test-artifacts/cross-app-verify-9bfedb61.json` 及对应 PNG。
 
 ### 已知限制与说明
 
