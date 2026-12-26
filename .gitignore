@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.build/
+native/ParadeskNative/.build/
+native/ParadeskNative/.swiftpm/
+*.log
+.DS_Store
+.paradesk-test-artifacts/
