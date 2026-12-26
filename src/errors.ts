@@ -9,6 +9,7 @@ export const ErrorCodes = {
   ELEMENT_NOT_FOUND: 'element_not_found',
   TIMEOUT: 'timeout',
   NAVIGATION_FAILED: 'navigation_failed',
+  EVAL_ERROR: 'eval_error',
   CDP_ERROR: 'cdp_error',
   CDP_UNAVAILABLE: 'cdp_unavailable',
   CDP_DISCONNECTED: 'cdp_disconnected',
@@ -18,6 +19,7 @@ export const ErrorCodes = {
   HUMAN_ACTIVE: 'human_active',
   UNSUPPORTED_ACTION: 'unsupported_action',
   DAEMON_UNAVAILABLE: 'daemon_unavailable',
+  ABORTED: 'aborted',
   INTERNAL_ERROR: 'internal_error',
 } as const;
 
@@ -33,10 +35,12 @@ const DEFAULT_HTTP_STATUS: Record<string, number> = {
   element_not_found: 404,
   timeout: 504,
   navigation_failed: 502,
+  eval_error: 422,
   cdp_unavailable: 503,
   cdp_disconnected: 503,
   native_binary_missing: 503,
   daemon_unavailable: 503,
+  aborted: 499,
   human_active: 409,
   unsupported_action: 400,
 };

@@ -42,6 +42,8 @@ export interface BrowserSessionInfo {
   reinjections: number;
   actions: number;
   lastActionAt?: number;
+  /** Non-fatal safeguard/cleanup warnings observed for this session. */
+  warnings?: string[];
 }
 
 export interface OpenBrowserSessionRequest {
@@ -92,7 +94,9 @@ export interface BrowserSnapshot {
   visibilityState: string;
   text: string;
   interactive: InteractiveElement[];
+  interactiveTotal?: number;
   interactiveTruncated: boolean;
+  textLength?: number;
   counters?: Record<string, number>;
 }
 
@@ -382,4 +386,38 @@ export interface NativeScreenshotInput {
   windowId: number;
   out?: string;
   format?: 'png' | 'jpeg';
+  quality?: number;
+}
+
+// ---------------------------------------------------------------------------
+// MCP (stdio JSON-RPC 2.0)
+// ---------------------------------------------------------------------------
+
+export interface MCPToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: 'object';
+    properties: Record<string, unknown>;
+    required?: string[];
+    additionalProperties?: boolean;
+  };
+}
+
+export interface MCPTextContent {
+  type: 'text';
+  text: string;
+}
+
+export interface MCPToolCallResult {
+  content: MCPTextContent[];
+  structuredContent?: Record<string, unknown>;
+  isError: boolean;
+}
+
+export interface MCPServerOptions {
+  socketPath?: string;
+  cdpUrl?: string;
+  input?: NodeJS.ReadableStream;
+  output?: NodeJS.WritableStream;
 }
