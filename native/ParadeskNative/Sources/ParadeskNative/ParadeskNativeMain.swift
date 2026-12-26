@@ -11,13 +11,17 @@ USAGE
   paradesk-native apps
   paradesk-native windows [--app <bundleId|name>] [--pid <pid>] [--all-layers]
   paradesk-native screenshot --window-id <id> [--out <path>] [--format png|jpeg]
-  paradesk-native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>]
+  paradesk-native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>] [--no-manual-ax]
   paradesk-native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>)
   paradesk-native set-value --pid <pid> --window-id <id> --index <n> --value <text>
   paradesk-native type --pid <pid> --window-id <id> --text <text>
+  paradesk-native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line]
+  paradesk-native press-key --pid <pid> --window-id <id> --key <combo>
+  paradesk-native wait --pid <pid> [--window-id <id>] (--text <substr> | --window-title <substr>) [--timeout-ms <ms>] [--poll-ms <ms>]
   paradesk-native atomic-paste --pid <pid> --window-id <id> --text <text> [--human-idle-ms <ms>] [--dry-run]
   paradesk-native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--human-idle-ms <ms>] [--dry-run]
   paradesk-native frontmost
+  paradesk-native serve            (persistent NDJSON stdio server)
 
 All commands print a single JSON line: {"ok":true,"data":...} or {"ok":false,"error":{"code","message"}}.
 """
@@ -30,6 +34,10 @@ struct ParadeskNative {
         do {
             let argv = Array(CommandLine.arguments.dropFirst())
             let args = try ParsedArgs(argv)
+            if args.command == "serve" {
+                await runServeLoop()
+                exit(0)
+            }
             let data = try await run(args)
             emitSuccess(data)
         } catch let error as PError {
@@ -87,7 +95,8 @@ struct ParadeskNative {
                 windowId: windowId,
                 maxDepth: args.int("max-depth"),
                 maxNodes: args.int("max-nodes"),
-                query: args.raw("query")
+                query: args.raw("query"),
+                noManualAx: args.bool("no-manual-ax")
             )
 
         case "click":
@@ -119,6 +128,46 @@ struct ParadeskNative {
             }
             return try commandTypeText(pid: pid, windowId: windowId, text: text)
 
+        case "scroll":
+            let pid = try args.requiredPid()
+            let windowId = try args.requiredWindowId()
+            let x = try args.requiredDouble("x")
+            let y = try args.requiredDouble("y")
+            guard args.raw("dy") != nil else {
+                throw PError("invalid_request", "scroll requires --dy <int>", exitCode: 2)
+            }
+            let dy = try args.requiredInt("dy")
+            let dx = args.int("dx") ?? 0
+            return try commandScroll(pid: pid, windowId: windowId, x: x, y: y, dy: dy, dx: dx, unit: args.raw("unit") ?? "pixel")
+
+        case "press-key":
+            let pid = try args.requiredPid()
+            let windowId = try args.requiredWindowId()
+            guard let key = args.raw("key"), !key.isEmpty else {
+                throw PError("invalid_request", "press-key requires --key <combo>", exitCode: 2)
+            }
+            return try commandPressKey(pid: pid, windowId: windowId, key: key)
+
+        case "wait":
+            let pid = try args.requiredPid()
+            let windowId: UInt32? = args.raw("window-id").flatMap { UInt32($0) }
+            if args.raw("window-id") != nil && windowId == nil {
+                throw PError("invalid_request", "--window-id must be an unsigned integer", exitCode: 2)
+            }
+            let text = args.raw("text")
+            let windowTitle = args.raw("window-title")
+            guard text != nil || windowTitle != nil else {
+                throw PError("invalid_request", "wait requires --text <substr> or --window-title <substr>", exitCode: 2)
+            }
+            return try commandWait(
+                pid: pid,
+                windowId: windowId,
+                text: text,
+                windowTitle: windowTitle,
+                timeoutMs: args.int("timeout-ms") ?? 5000,
+                pollMs: args.int("poll-ms") ?? 100
+            )
+
         case "atomic-paste", "atomic-hotkey":
             return try commandAtomicMicroSlice(kind: args.command, args: args)
 
@@ -127,7 +176,7 @@ struct ParadeskNative {
         }
     }
 
-    static func commandScreenshot(_ args: ParsedArgs) async throws -> [String: Any] {
+    static func commandScreenshot(_ args: ParsedArgs, serializeInProcess: Bool = false) async throws -> [String: Any] {
         let started = monoMs()
         let windowId = try args.requiredWindowId()
         let format = (args.raw("format") ?? "png").lowercased()
@@ -135,11 +184,13 @@ struct ParadeskNative {
             throw PError("invalid_request", "--format must be png or jpeg", exitCode: 2)
         }
         let before = frontmostInfo()
-        let captured = try await captureWindowImage(
-            windowId: windowId,
-            format: format,
-            quality: args.double("quality") ?? 0.9
-        )
+        let quality = args.double("quality") ?? 0.9
+        let captured: CapturedWindowImage
+        if serializeInProcess {
+            captured = try await screenCaptureGate.capture(windowId: windowId, format: format, quality: quality)
+        } else {
+            captured = try await captureWindowImage(windowId: windowId, format: format, quality: quality)
+        }
         var result: [String: Any] = [
             "windowId": Int(windowId),
             "pid": captured.pid,

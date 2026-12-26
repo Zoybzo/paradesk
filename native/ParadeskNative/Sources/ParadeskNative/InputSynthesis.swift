@@ -177,6 +177,85 @@ func commandTypeText(pid: pid_t, windowId: UInt32, text: String) throws -> [Stri
     ]
 }
 
+// MARK: - Targeted key combo & scroll wheel
+
+func commandPressKey(pid: pid_t, windowId: UInt32, key: String) throws -> [String: Any] {
+    let started = monoMs()
+    let combo = try parseKeyCombo(key)
+    let before = frontmostInfo()
+    let source = try makeEventSource()
+    let down = try makeKeyEvent(source: source, keyCode: combo.keyCode, flags: combo.flags, keyDown: true, windowId: windowId)
+    let up = try makeKeyEvent(source: source, keyCode: combo.keyCode, flags: combo.flags, keyDown: false, windowId: windowId)
+    let postPath = postEventToPid(down, pid: pid)
+    usleep(4_000)
+    _ = postEventToPid(up, pid: pid)
+    usleep(1_500)
+    let after = frontmostInfo()
+    return [
+        "path": postPath,
+        "postPath": postPath,
+        "pid": Int(pid),
+        "windowId": Int(windowId),
+        "key": key,
+        "keyCode": Int(combo.keyCode),
+        "frontmostBefore": before.dictionary,
+        "frontmostAfter": after.dictionary,
+        "frontmostChanged": before.pid != after.pid,
+        "durationMs": monoMs() - started
+    ]
+}
+
+func commandScroll(pid: pid_t, windowId: UInt32, x: Double, y: Double, dy: Int, dx: Int, unit: String) throws -> [String: Any] {
+    let started = monoMs()
+    guard let bounds = cgWindowBounds(windowId: windowId) else {
+        throw PError("window_not_found", "CoreGraphics window \(windowId) was not found; cannot translate window-local coordinates", exitCode: 6)
+    }
+    let normalizedUnit = unit.lowercased()
+    let cgUnit: CGScrollEventUnit
+    switch normalizedUnit {
+    case "pixel", "pixels": cgUnit = .pixel
+    case "line", "lines": cgUnit = .line
+    default:
+        throw PError("invalid_request", "--unit must be pixel or line", exitCode: 2)
+    }
+    let global = CGPoint(x: bounds.origin.x + CGFloat(x), y: bounds.origin.y + CGFloat(y))
+    let before = frontmostInfo()
+    let source = try makeEventSource()
+    // macOS convention: wheel1 = vertical delta (dy), wheel2 = horizontal delta (dx).
+    guard let event = CGEvent(
+        scrollWheelEvent2Source: source,
+        units: cgUnit,
+        wheelCount: 2,
+        wheel1: Int32(clamping: dy),
+        wheel2: Int32(clamping: dx),
+        wheel3: 0
+    ) else {
+        throw PError("native_error", "failed to create scroll wheel CGEvent")
+    }
+    event.location = global
+    setWindowTargetFields(event, windowId: windowId)
+    let postPath = postEventToPid(event, pid: pid)
+    usleep(2_000)
+    let after = frontmostInfo()
+    return [
+        "path": postPath,
+        "postPath": postPath,
+        "pid": Int(pid),
+        "windowId": Int(windowId),
+        "x": Double(global.x),
+        "y": Double(global.y),
+        "localX": x,
+        "localY": y,
+        "dy": dy,
+        "dx": dx,
+        "unit": normalizedUnit,
+        "frontmostBefore": before.dictionary,
+        "frontmostAfter": after.dictionary,
+        "frontmostChanged": before.pid != after.pid,
+        "durationMs": monoMs() - started
+    ]
+}
+
 // MARK: - Clipboard snapshot / restore
 
 struct SavedPasteboardItem {

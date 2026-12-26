@@ -7,7 +7,8 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "paradesk-native", targets: ["paradesk-native"])
+        .executable(name: "paradesk-native", targets: ["paradesk-native"]),
+        .executable(name: "paradesk-test-window", targets: ["ParadeskTestWindow"])
     ],
     targets: [
         .executableTarget(
@@ -20,6 +21,14 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("UniformTypeIdentifiers")
+            ]
+        ),
+        .executableTarget(
+            name: "ParadeskTestWindow",
+            path: "Sources/ParadeskTestWindow",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices")
             ]
         )
     ]

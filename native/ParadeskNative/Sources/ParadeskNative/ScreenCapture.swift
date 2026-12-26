@@ -125,9 +125,19 @@ private func encodeImage(_ image: CGImage, format: String, quality: Double) thro
     return out as Data
 }
 
+/// Serializes ScreenCaptureKit work inside the long-lived `serve` process so two
+/// concurrent captures never share the same macOS 26 capture critical section.
+actor ScreenCaptureGate {
+    func capture(windowId: UInt32, format: String, quality: Double) async throws -> CapturedWindowImage {
+        try await captureWindowImage(windowId: windowId, format: format, quality: quality, crossProcessLock: false)
+    }
+}
+
+let screenCaptureGate = ScreenCaptureGate()
+
 /// Capture a single window via ScreenCaptureKit without raising it or changing focus.
 /// Works for occluded / off-screen windows through SCContentFilter(desktopIndependentWindow:).
-func captureWindowImage(windowId: UInt32, format: String, quality: Double) async throws -> CapturedWindowImage {
+func captureWindowImage(windowId: UInt32, format: String, quality: Double, crossProcessLock: Bool = true) async throws -> CapturedWindowImage {
     guard CGPreflightScreenCaptureAccess() else {
         throw PError(
             "permission_denied",
@@ -138,7 +148,9 @@ func captureWindowImage(windowId: UInt32, format: String, quality: Double) async
 
     let normalizedFormat = (format == "jpeg" || format == "jpg") ? "jpeg" : "png"
 
-    try acquireScreenCaptureLockUntilProcessExit()
+    if crossProcessLock {
+        try acquireScreenCaptureLockUntilProcessExit()
+    }
     return try await withTimeout(seconds: 12, label: "ScreenCaptureKit window \(windowId)") {
         let content: SCShareableContent
         do {

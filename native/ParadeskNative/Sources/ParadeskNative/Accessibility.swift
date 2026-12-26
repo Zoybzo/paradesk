@@ -129,6 +129,20 @@ struct AXTreeCollection {
     let truncated: Bool
     let matched: Int
     let windowId: UInt32?
+    var manualAxAttempted: Bool = false
+    var manualAxImproved: Bool = false
+    var nodesBeforeManualAx: Int = 0
+}
+
+/// Ask Electron / Chromium based apps to build their full accessibility tree.
+/// Setting these attributes is best-effort: apps that do not support them simply
+/// return an AX error and we keep whatever tree is already available.
+@discardableResult
+func enableManualAccessibilityIfNeeded(pid: pid_t, appElement: AXUIElement? = nil) -> Bool {
+    let app = appElement ?? AXUIElementCreateApplication(pid)
+    let manualErr = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    let enhancedErr = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    return manualErr == .success || enhancedErr == .success
 }
 
 private func axWindowNumber(_ window: AXUIElement) -> UInt32? {
@@ -246,13 +260,16 @@ private func walkAX(_ element: AXUIElement, parentIndex: Int?, depth: Int, state
             state.truncated = true
             break
         }
+        // Guard against self-referential AX fallbacks (for example while the
+        // macOS session is locked, where an app can report itself as its own
+        // child indefinitely). Without this the walk fills maxNodes with the
+        // same AXApplication element repeated and falsely looks readable.
+        if state.elements.contains(where: { CFEqual($0, child) }) { continue }
         walkAX(child, parentIndex: index, depth: depth + 1, state: &state)
     }
 }
 
-func collectAXTree(pid: pid_t, windowId: UInt32?, maxDepth: Int, maxNodes: Int, query: String?) throws -> AXTreeCollection {
-    try requireAccessibility()
-    let app = AXUIElementCreateApplication(pid)
+private func collectAXPass(pid: pid_t, app: AXUIElement, windowId: UInt32?, maxDepth: Int, maxNodes: Int, query: String?) throws -> AXTreeCollection {
     var roots: [AXUIElement] = []
     var resolvedWindowId: UInt32? = windowId
 
@@ -290,11 +307,47 @@ func collectAXTree(pid: pid_t, windowId: UInt32?, maxDepth: Int, maxNodes: Int, 
     )
 }
 
-func commandTree(pid: pid_t, windowId: UInt32?, maxDepth: Int?, maxNodes: Int?, query: String?) throws -> [String: Any] {
+func collectAXTree(pid: pid_t, windowId: UInt32?, maxDepth: Int, maxNodes: Int, query: String?, manualAX: Bool = true) throws -> AXTreeCollection {
+    try requireAccessibility()
+    let app = AXUIElementCreateApplication(pid)
+
+    if !manualAX {
+        return try collectAXPass(pid: pid, app: app, windowId: windowId, maxDepth: maxDepth, maxNodes: maxNodes, query: query)
+    }
+
+    // First read without touching anything. Electron / Chromium shells often
+    // expose an almost empty tree until manual accessibility is requested.
+    var first: AXTreeCollection?
+    var firstError: Error?
+    do {
+        first = try collectAXPass(pid: pid, app: app, windowId: windowId, maxDepth: maxDepth, maxNodes: maxNodes, query: query)
+    } catch {
+        firstError = error
+    }
+    let nodesBefore = first?.visited ?? 0
+    if let first, first.visited > 2, first.windowId != nil || windowId == nil {
+        return first
+    }
+
+    let unlocked = enableManualAccessibilityIfNeeded(pid: pid, appElement: app)
+    usleep(80_000)
+    do {
+        var second = try collectAXPass(pid: pid, app: app, windowId: windowId, maxDepth: maxDepth, maxNodes: maxNodes, query: query)
+        second.manualAxAttempted = unlocked
+        second.nodesBeforeManualAx = nodesBefore
+        second.manualAxImproved = second.visited > nodesBefore || (first == nil && second.visited > 0)
+        return second
+    } catch {
+        if let first { return first }
+        throw firstError ?? error
+    }
+}
+
+func commandTree(pid: pid_t, windowId: UInt32?, maxDepth: Int?, maxNodes: Int?, query: String?, noManualAx: Bool = false) throws -> [String: Any] {
     let started = monoMs()
     let depth = maxDepth ?? defaultTreeMaxDepth
     let nodesLimit = maxNodes ?? defaultTreeMaxNodes
-    let collected = try collectAXTree(pid: pid, windowId: windowId, maxDepth: depth, maxNodes: nodesLimit, query: query)
+    let collected = try collectAXTree(pid: pid, windowId: windowId, maxDepth: depth, maxNodes: nodesLimit, query: query, manualAX: !noManualAx)
     let app = NSRunningApplication(processIdentifier: pid)
     return [
         "pid": Int(pid),
@@ -307,6 +360,9 @@ func commandTree(pid: pid_t, windowId: UInt32?, maxDepth: Int?, maxNodes: Int?, 
         "matched": collected.matched,
         "maxDepth": depth,
         "maxNodes": nodesLimit,
+        "manualAxAttempted": collected.manualAxAttempted,
+        "manualAxImproved": collected.manualAxImproved,
+        "nodesBeforeManualAx": collected.nodesBeforeManualAx,
         "durationMs": monoMs() - started
     ]
 }
