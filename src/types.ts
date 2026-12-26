@@ -3,7 +3,7 @@
  * Engine B (macOS native) and status/capability reporting.
  */
 
-export const PARADESK_VERSION = '0.1.0';
+export const PARADESK_VERSION = '0.2.0';
 
 export interface ParadeskErrorShape {
   code: string;
@@ -60,7 +60,9 @@ export type BrowserAction =
   | { action: 'eval'; expression: string }
   | { action: 'snapshot' }
   | { action: 'screenshot'; out?: string; format?: 'png' | 'jpeg'; quality?: number }
-  | { action: 'wait'; selector?: string; text?: string; expression?: string; timeoutMs?: number };
+  | { action: 'wait'; selector?: string; text?: string; expression?: string; timeoutMs?: number }
+  | { action: 'upload-file'; selector: string; files: string[] }
+  | { action: 'press-key'; key: string };
 
 export type BrowserActionName = BrowserAction['action'];
 
@@ -194,6 +196,9 @@ export interface NativeTreeResult {
   visited: number;
   truncated: boolean;
   matched: number;
+  manualAxAttempted?: boolean;
+  manualAxImproved?: boolean;
+  nodesBeforeManualAx?: number;
   durationMs: number;
 }
 
@@ -254,10 +259,21 @@ export interface NativeAtomicResult {
   timestamp: number;
 }
 
-export type NativeReadCommand = 'permissions' | 'apps' | 'windows' | 'tree' | 'screenshot' | 'frontmost';
-export type NativeWriteCommand = 'click' | 'set-value' | 'type';
+export type NativeReadCommand = 'permissions' | 'apps' | 'windows' | 'tree' | 'screenshot' | 'frontmost' | 'wait';
+export type NativeWriteCommand = 'click' | 'set-value' | 'type' | 'scroll' | 'press-key';
 export type NativeAtomicCommand = 'atomic-paste' | 'atomic-hotkey';
 export type NativeCommand = NativeReadCommand | NativeWriteCommand | NativeAtomicCommand;
+
+export interface ProbeAppResult {
+  app: string;
+  query: string;
+  pids: number[];
+  windows: { count: number; windowIds: number[]; primaryWindowId?: number };
+  cdp: { detected: boolean; port?: number; url?: string; source?: string };
+  accessibility: { readable: boolean; nodeCount: number; manualAxImproved: boolean; nodesBeforeManualAx?: number; manualAxAttempted?: boolean; actionableNodeCount?: number };
+  recommendedChannel: 'cdp' | 'native_ax' | 'native_coords';
+  reason: string;
+}
 
 export type NativeArgs = Record<string, string | number | boolean | undefined>;
 
@@ -361,9 +377,9 @@ export interface DaemonConfigInfo {
 // ---------------------------------------------------------------------------
 
 export interface NativeActionInput {
-  command: 'click' | 'set-value' | 'type' | 'atomic-paste' | 'atomic-hotkey';
+  command: 'click' | 'set-value' | 'type' | 'atomic-paste' | 'atomic-hotkey' | 'scroll' | 'press-key' | 'wait';
   pid: number;
-  windowId: number;
+  windowId?: number;
   index?: number;
   x?: number;
   y?: number;
@@ -372,6 +388,12 @@ export interface NativeActionInput {
   key?: string;
   humanIdleMs?: number;
   dryRun?: boolean;
+  dy?: number;
+  dx?: number;
+  unit?: 'pixel' | 'line';
+  windowTitle?: string;
+  timeoutMs?: number;
+  pollMs?: number;
 }
 
 export interface NativeTreeInput {
@@ -380,6 +402,7 @@ export interface NativeTreeInput {
   maxDepth?: number;
   maxNodes?: number;
   query?: string;
+  noManualAx?: boolean;
 }
 
 export interface NativeScreenshotInput {

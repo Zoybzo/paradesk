@@ -14,6 +14,7 @@ import {
   type HealthResponse,
   type NativeExecRequest,
   type OpenBrowserSessionRequest,
+  type ProbeAppResult,
 } from '../types.js';
 
 export function defaultSocketPath(): string {
@@ -292,6 +293,10 @@ export class DaemonClient {
     return this.withDaemon(() =>
       this.request<CloseBrowserResult>('DELETE', `/sessions/${encodeURIComponent(sessionId)}`),
     );
+  }
+
+  probeApp(req: { app?: string; pid?: number }): Promise<ProbeAppResult> {
+    return this.withDaemon(() => this.request<ProbeAppResult>('POST', '/probe-app', req, 25_000));
   }
 
   async nativeExec<T = unknown>(req: NativeExecRequest, timeoutMs?: number): Promise<T> {

@@ -367,6 +367,17 @@ export class CdpSessionManager {
         const payload = await this.waitFor(owned, action);
         return { ...base(), ...payload };
       }
+      case 'upload-file': {
+        const payload = await this.uploadFile(owned, action);
+        return { ...base(), ...payload };
+      }
+      case 'press-key': {
+        if (typeof action.key !== 'string' || action.key.trim() === '') {
+          throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'press-key requires a non-empty `key` combo');
+        }
+        const payload = await this.pressKey(owned, action.key);
+        return { ...base(), ...payload };
+      }
       default:
         throw new ParadeskError(ErrorCodes.UNSUPPORTED_ACTION, `Unsupported browser action: ${(action as { action?: string }).action}`);
     }
@@ -798,6 +809,120 @@ export class CdpSessionManager {
     return out;
   }
 
+  /**
+   * Set files on a background tab's `<input type="file">` via DOM.setFileInputFiles.
+   * Never opens a macOS file picker and only touches the session's owned target.
+   */
+  private async uploadFile(
+    owned: OwnedTarget,
+    action: Extract<BrowserAction, { action: 'upload-file' }>,
+  ): Promise<Record<string, unknown>> {
+    const { client, info } = owned;
+    if (typeof action.selector !== 'string' || action.selector.trim() === '') {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file requires a non-empty `selector`');
+    }
+    if (!Array.isArray(action.files) || action.files.length === 0) {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file requires a non-empty `files` array');
+    }
+    const files: string[] = [];
+    for (const raw of action.files) {
+      if (typeof raw !== 'string' || raw.trim() === '') {
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file `files` entries must be non-empty strings');
+      }
+      const abs = path.resolve(raw);
+      let stat: { isFile: () => boolean };
+      try {
+        stat = await fs.stat(abs);
+      } catch {
+        throw new ParadeskError(ErrorCodes.NOT_FOUND, `Upload file does not exist: ${abs}`, { file: abs });
+      }
+      if (!stat.isFile()) {
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Upload path is not a regular file: ${abs}`, { file: abs });
+      }
+      files.push(abs);
+    }
+
+    try {
+      await client.send('DOM.enable', {}, info.cdpSessionId);
+    } catch {
+      /* DOM is usually already enabled by initializeTarget */
+    }
+    const doc = await client.send<{ root?: { nodeId?: number } }>(
+      'DOM.getDocument',
+      { depth: -1, pierce: true },
+      info.cdpSessionId,
+    );
+    const rootNodeId = doc.root?.nodeId;
+    if (!rootNodeId) {
+      throw new ParadeskError(ErrorCodes.CDP_ERROR, 'DOM.getDocument returned no root node');
+    }
+    const found = await client.send<{ nodeId?: number }>(
+      'DOM.querySelector',
+      { nodeId: rootNodeId, selector: action.selector },
+      info.cdpSessionId,
+    );
+    const inputNodeId = found.nodeId ?? 0;
+    if (!inputNodeId) {
+      throw new ParadeskError(ErrorCodes.ELEMENT_NOT_FOUND, `No element matches selector ${action.selector}`, {
+        selector: action.selector,
+      });
+    }
+    // Verify the target is an <input type="file"> before mutating it.
+    const check = await this.evaluateRaw(
+      client,
+      info.cdpSessionId,
+      `(() => { const el = document.querySelector(${JSON.stringify(action.selector)}); if (!el) return null; return { tag: el.tagName, type: el.type || '' }; })()`,
+    );
+    const target = check.value as { tag?: string; type?: string } | null;
+    if (!target) {
+      throw new ParadeskError(ErrorCodes.ELEMENT_NOT_FOUND, `No element matches selector ${action.selector}`, {
+        selector: action.selector,
+      });
+    }
+    if (String(target.tag).toLowerCase() !== 'input' || String(target.type).toLowerCase() !== 'file') {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Selector ${action.selector} is not an <input type="file"> element`, {
+        selector: action.selector,
+        tag: target.tag,
+        type: target.type,
+      });
+    }
+    await client.send('DOM.setFileInputFiles', { nodeId: inputNodeId, files }, info.cdpSessionId);
+    return { uploaded: true, selector: action.selector, files };
+  }
+
+  /** Dispatch a key or modifier combination to the background tab via Input.dispatchKeyEvent. */
+  private async pressKey(owned: OwnedTarget, combo: string): Promise<Record<string, unknown>> {
+    const { client, info } = owned;
+    const parsed = parseKeyCombo(combo);
+    const noTextModifiers = parsed.modifiers & (MODIFIER_ALT | MODIFIER_CTRL | MODIFIER_META);
+    const text = noTextModifiers ? undefined : parsed.text;
+    const baseEvent: Record<string, unknown> = {
+      key: parsed.key,
+      code: parsed.code,
+      windowsVirtualKeyCode: parsed.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: parsed.windowsVirtualKeyCode,
+      modifiers: parsed.modifiers,
+    };
+    if (text !== undefined) {
+      await client.send(
+        'Input.dispatchKeyEvent',
+        { type: 'keyDown', ...baseEvent, text, unmodifiedText: text },
+        info.cdpSessionId,
+      );
+    } else {
+      await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...baseEvent }, info.cdpSessionId);
+    }
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...baseEvent }, info.cdpSessionId);
+    return {
+      key: combo,
+      dispatchedKey: parsed.key,
+      code: parsed.code,
+      windowsVirtualKeyCode: parsed.windowsVirtualKeyCode,
+      modifiers: parsed.modifiers,
+      ...(text !== undefined ? { text } : {}),
+    };
+  }
+
   private async waitFor(
     owned: OwnedTarget,
     action: Extract<BrowserAction, { action: 'wait' }>,
@@ -850,6 +975,144 @@ export class CdpSessionManager {
       await sleep(50);
     }
   }
+}
+
+const MODIFIER_ALT = 1;
+const MODIFIER_CTRL = 2;
+const MODIFIER_META = 4;
+const MODIFIER_SHIFT = 8;
+
+interface ParsedKeyCombo {
+  key: string;
+  code: string;
+  windowsVirtualKeyCode: number;
+  text?: string;
+  modifiers: number;
+}
+
+interface NamedKey {
+  key: string;
+  code: string;
+  vk: number;
+  text?: string;
+}
+
+const NAMED_KEYS: Record<string, NamedKey> = {
+  enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  return: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  escape: { key: 'Escape', code: 'Escape', vk: 27 },
+  esc: { key: 'Escape', code: 'Escape', vk: 27 },
+  backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  delete: { key: 'Delete', code: 'Delete', vk: 46 },
+  del: { key: 'Delete', code: 'Delete', vk: 46 },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  up: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  down: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  left: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  right: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
+  home: { key: 'Home', code: 'Home', vk: 36 },
+  end: { key: 'End', code: 'End', vk: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  insert: { key: 'Insert', code: 'Insert', vk: 45 },
+};
+for (let i = 1; i <= 12; i++) {
+  NAMED_KEYS[`f${i}`] = { key: `F${i}`, code: `F${i}`, vk: 111 + i };
+}
+
+const PUNCTUATION_KEYS: Record<string, { code: string; vk: number; shifted: string }> = {
+  '-': { code: 'Minus', vk: 189, shifted: '_' },
+  '=': { code: 'Equal', vk: 187, shifted: '+' },
+  '[': { code: 'BracketLeft', vk: 219, shifted: '{' },
+  ']': { code: 'BracketRight', vk: 221, shifted: '}' },
+  '\\': { code: 'Backslash', vk: 220, shifted: '|' },
+  ';': { code: 'Semicolon', vk: 186, shifted: ':' },
+  "'": { code: 'Quote', vk: 222, shifted: '"' },
+  ',': { code: 'Comma', vk: 188, shifted: '<' },
+  '.': { code: 'Period', vk: 190, shifted: '>' },
+  '/': { code: 'Slash', vk: 191, shifted: '?' },
+  '`': { code: 'Backquote', vk: 192, shifted: '~' },
+};
+
+function parseKeyCombo(combo: string): ParsedKeyCombo {
+  const rawTokens = combo.split('+').map((t) => t.trim()).filter((t) => t.length > 0);
+  if (rawTokens.length === 0) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'press-key requires a non-empty key combo');
+  }
+  let modifiers = 0;
+  let keyToken = rawTokens[rawTokens.length - 1];
+  for (const token of rawTokens.slice(0, -1)) {
+    switch (token.toLowerCase()) {
+      case 'cmd':
+      case 'command':
+      case 'meta':
+      case 'super':
+        modifiers |= MODIFIER_META;
+        break;
+      case 'ctrl':
+      case 'control':
+        modifiers |= MODIFIER_CTRL;
+        break;
+      case 'alt':
+      case 'option':
+      case 'opt':
+        modifiers |= MODIFIER_ALT;
+        break;
+      case 'shift':
+        modifiers |= MODIFIER_SHIFT;
+        break;
+      default:
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown modifier \`${token}\` in key combo \`${combo}\``);
+    }
+  }
+  if (keyToken.toLowerCase() === 'plus') keyToken = '+';
+  if (keyToken === '+') {
+    return { key: '+', code: 'Equal', windowsVirtualKeyCode: 187, text: '+', modifiers: modifiers | MODIFIER_SHIFT };
+  }
+
+  const named = NAMED_KEYS[keyToken.toLowerCase()];
+  if (named) {
+    const shift = Boolean(modifiers & MODIFIER_SHIFT);
+    const key = named.key.length === 1 && shift ? named.key.toUpperCase() : named.key;
+    const text = named.text === undefined ? undefined : named.key.length === 1 && shift ? key : named.text;
+    return { key, code: named.code, windowsVirtualKeyCode: named.vk, ...(text !== undefined ? { text } : {}), modifiers };
+  }
+
+  if (keyToken.length === 1) {
+    const lower = keyToken.toLowerCase();
+    if (lower >= 'a' && lower <= 'z') {
+      const upper = lower.toUpperCase();
+      const shift = Boolean(modifiers & MODIFIER_SHIFT);
+      const key = shift || keyToken === upper ? upper : lower;
+      return { key, code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), text: key, modifiers };
+    }
+    if (keyToken >= '0' && keyToken <= '9') {
+      const shiftedDigits = ')!@#$%^&*(';
+      const shift = Boolean(modifiers & MODIFIER_SHIFT);
+      const text = shift ? shiftedDigits[Number(keyToken)] : keyToken;
+      return { key: text, code: `Digit${keyToken}`, windowsVirtualKeyCode: keyToken.charCodeAt(0), text, modifiers };
+    }
+    const baseEntry = Object.entries(PUNCTUATION_KEYS).find(([base, def]) => base === keyToken || def.shifted === keyToken);
+    if (baseEntry) {
+      const [base, def] = baseEntry;
+      let effectiveModifiers = modifiers;
+      let text = keyToken;
+      if (keyToken === def.shifted) {
+        effectiveModifiers |= MODIFIER_SHIFT;
+      } else if (modifiers & MODIFIER_SHIFT) {
+        text = def.shifted;
+      }
+      const key = text;
+      return { key, code: def.code, windowsVirtualKeyCode: def.vk, text, modifiers: effectiveModifiers };
+    }
+  }
+
+  throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unsupported key \`${keyToken}\` in combo \`${combo}\``);
 }
 
 function sleep(ms: number): Promise<void> {

@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { ErrorCodes, ParadeskError, toParadeskError } from '../errors.js';
 import { CdpSessionManager } from '../engines/cdp/manager.js';
 import { probeCdp } from '../engines/cdp/client.js';
+import { probeApp } from '../engines/probe.js';
 import {
   NATIVE_ATOMIC_COMMANDS,
   NATIVE_READ_COMMANDS,
@@ -23,6 +24,7 @@ import {
   type NativeExecRequest,
   type NativePermissions,
   type OpenBrowserSessionRequest,
+  type ProbeAppResult,
 } from '../types.js';
 import { defaultCdpUrl, defaultSocketPath } from './client.js';
 import { LockManager, windowLockKey } from './lock-manager.js';
@@ -288,9 +290,20 @@ export class ParadeskDaemon {
       server.closeAllConnections?.();
     });
 
-    const [closeResult] = await Promise.allSettled([this.cdp.closeAll(reason), closeServer]);
+    const closeNative = async (): Promise<void> => {
+      const bridge = this.native as unknown as { close?: () => Promise<void> };
+      if (typeof bridge.close === 'function') await bridge.close();
+    };
+    const [closeResult, , nativeCloseResult] = await Promise.allSettled([
+      this.cdp.closeAll(reason),
+      closeServer,
+      closeNative(),
+    ]);
     if (closeResult.status === 'rejected') {
       this.log('warn', 'failed to close all browser sessions', { error: String(closeResult.reason) });
+    }
+    if (nativeCloseResult.status === 'rejected') {
+      this.log('warn', 'failed to close native bridge', { error: String(nativeCloseResult.reason) });
     }
     try {
       if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
@@ -442,6 +455,33 @@ export class ParadeskDaemon {
           throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'POST /native/exec requires { command, args? }');
         }
         await this.handleNativeExec(body, res);
+        return;
+      }
+
+      if (pathname === '/probe-app') {
+        if (method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: { code: 'invalid_request', message: `Method ${method} not allowed for ${pathname}` } });
+          return;
+        }
+        const body = (await readJsonBody(req)) as { app?: unknown; pid?: unknown } | undefined;
+        if (!body || typeof body !== 'object' || (typeof body.app !== 'string' && typeof body.pid !== 'number')) {
+          throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'POST /probe-app requires { app, pid? }');
+        }
+        const appQuery = typeof body.app === 'string' ? body.app : '';
+        const pid = typeof body.pid === 'number' && Number.isInteger(body.pid) ? body.pid : undefined;
+        if (pid !== undefined && pid <= 0) {
+          throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`pid` must be a positive integer');
+        }
+        if (!appQuery && pid === undefined) {
+          throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'probe-app requires app or pid');
+        }
+        const opId = this.beginOp({ kind: 'native', action: 'probe-app', detail: appQuery || `pid:${pid}` });
+        try {
+          const result: ProbeAppResult = await probeApp({ app: appQuery || String(pid), ...(pid !== undefined ? { pid } : {}) }, this.native);
+          sendJson(res, 200, result);
+        } finally {
+          this.endOp(opId);
+        }
         return;
       }
 

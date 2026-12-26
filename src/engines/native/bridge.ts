@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,11 +58,14 @@ const COMMAND_SCHEMAS: Record<NativeCommand, { required: string[]; optional: str
   apps: { required: [], optional: [] },
   windows: { required: [], optional: ['app', 'pid', 'allLayers'] },
   frontmost: { required: [], optional: [] },
-  tree: { required: ['pid'], optional: ['windowId', 'maxDepth', 'maxNodes', 'query'] },
+  tree: { required: ['pid'], optional: ['windowId', 'maxDepth', 'maxNodes', 'query', 'noManualAx'] },
   screenshot: { required: ['windowId'], optional: ['out', 'format', 'quality'] },
   click: { required: ['pid', 'windowId'], optional: ['index', 'x', 'y'] },
   'set-value': { required: ['pid', 'windowId', 'index', 'value'], optional: [] },
   type: { required: ['pid', 'windowId', 'text'], optional: [] },
+  scroll: { required: ['pid', 'windowId', 'x', 'y', 'dy'], optional: ['dx', 'unit'] },
+  'press-key': { required: ['pid', 'windowId', 'key'], optional: [] },
+  wait: { required: ['pid'], optional: ['windowId', 'text', 'windowTitle', 'timeoutMs', 'pollMs'] },
   'atomic-paste': { required: ['pid', 'windowId', 'text'], optional: ['humanIdleMs', 'dryRun'] },
   'atomic-hotkey': { required: ['pid', 'windowId', 'key'], optional: ['humanIdleMs', 'dryRun'] },
 };
@@ -77,9 +80,13 @@ const NUMBER_ARGS = new Set([
   'y',
   'humanIdleMs',
   'quality',
+  'dy',
+  'dx',
+  'timeoutMs',
+  'pollMs',
 ]);
-const BOOLEAN_ARGS = new Set(['allLayers', 'dryRun']);
-const STRING_ARGS = new Set(['app', 'query', 'out', 'format', 'value', 'text', 'key']);
+const BOOLEAN_ARGS = new Set(['allLayers', 'dryRun', 'noManualAx']);
+const STRING_ARGS = new Set(['app', 'query', 'out', 'format', 'value', 'text', 'key', 'unit', 'windowTitle']);
 
 export const NATIVE_READ_COMMANDS: ReadonlySet<NativeCommand> = new Set([
   'permissions',
@@ -88,8 +95,15 @@ export const NATIVE_READ_COMMANDS: ReadonlySet<NativeCommand> = new Set([
   'frontmost',
   'tree',
   'screenshot',
+  'wait',
 ]);
-export const NATIVE_WRITE_COMMANDS: ReadonlySet<NativeCommand> = new Set(['click', 'set-value', 'type']);
+export const NATIVE_WRITE_COMMANDS: ReadonlySet<NativeCommand> = new Set([
+  'click',
+  'set-value',
+  'type',
+  'scroll',
+  'press-key',
+]);
 export const NATIVE_ATOMIC_COMMANDS: ReadonlySet<NativeCommand> = new Set(['atomic-paste', 'atomic-hotkey']);
 
 function kebabCase(key: string): string {
@@ -154,6 +168,12 @@ export function nativeArgsToCliFlags(command: string, rawArgs: Record<string, un
   if (args.windowId !== undefined && (!Number.isInteger(args.windowId) || (args.windowId as number) <= 0)) {
     throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`windowId` must be a positive integer');
   }
+  if (command === 'wait' && (args.text === undefined || args.text === null) && (args.windowTitle === undefined || args.windowTitle === null)) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'wait requires either `text` or `windowTitle`');
+  }
+  if (command === 'scroll' && args.unit !== undefined && args.unit !== 'pixel' && args.unit !== 'line') {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`unit` must be `pixel` or `line`');
+  }
 
   const flags: string[] = [];
   for (const [key, value] of Object.entries(args)) {
@@ -180,6 +200,7 @@ const NATIVE_ERROR_CODE_MAP: Record<string, string> = {
   human_active: ErrorCodes.HUMAN_ACTIVE,
   unsupported: ErrorCodes.UNSUPPORTED_ACTION,
   timeout: ErrorCodes.TIMEOUT,
+  wait_timeout: ErrorCodes.WAIT_TIMEOUT,
   io_error: ErrorCodes.NATIVE_ERROR,
   native_error: ErrorCodes.NATIVE_ERROR,
   internal_error: ErrorCodes.INTERNAL_ERROR,
@@ -211,16 +232,292 @@ export interface NativeExecOptions {
 export interface NativeBridgeOptions {
   binaryPath?: string;
   defaultTimeoutMs?: number;
+  /** `persistent` (default) keeps one `paradesk-native serve` child alive; `oneshot` spawns per call. */
+  mode?: 'persistent' | 'oneshot';
+}
+
+interface PendingPersistentRequest {
+  command: string;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+  timer: NodeJS.Timeout;
+  cleanup: () => void;
+}
+
+/** Multiplexes requests over a single `paradesk-native serve` NDJSON stdio process. */
+class PersistentNativeProcess {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private readonly pending = new Map<string, PendingPersistentRequest>();
+  private nextId = 1;
+  private stdoutBuffer = '';
+  private stderr = '';
+  private closed = false;
+  private lastSpawnError: Error | null = null;
+
+  constructor(
+    readonly bin: string,
+    private readonly defaultTimeoutMs: number,
+  ) {}
+
+  private ensureChild(): ChildProcessWithoutNullStreams {
+    if (this.child) return this.child;
+    if (this.closed) {
+      throw new ParadeskError(ErrorCodes.NATIVE_ERROR, 'persistent paradesk-native process is closed');
+    }
+    const child = spawn(this.bin, ['serve'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = child;
+    this.stdoutBuffer = '';
+    this.stderr = '';
+    this.lastSpawnError = null;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      if (this.child !== child) return;
+      this.stdoutBuffer += chunk;
+      if (this.stdoutBuffer.length > MAX_BUFFER_BYTES) {
+        this.stdoutBuffer = '';
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* already gone */
+        }
+        return;
+      }
+      this.drainStdout(child);
+    });
+    child.stderr.on('data', (chunk: string) => {
+      if (this.stderr.length < 8192) this.stderr += chunk;
+    });
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      this.lastSpawnError = err;
+      this.handleExit(child, null, null, err);
+    });
+    child.on('close', (code, signal) => {
+      this.handleExit(child, code, signal, this.lastSpawnError);
+    });
+    // The helper must never keep a short-lived CLI invocation alive; pending
+    // request timers keep the loop referenced while work is actually in flight.
+    child.unref();
+    (child.stdin as unknown as { unref?: () => void }).unref?.();
+    (child.stdout as unknown as { unref?: () => void }).unref?.();
+    (child.stderr as unknown as { unref?: () => void }).unref?.();
+    return child;
+  }
+
+  private handleExit(
+    child: ChildProcessWithoutNullStreams,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    spawnError: Error | null,
+  ): void {
+    if (this.child !== child) return;
+    this.child = null;
+    const isMissing = (spawnError as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+    const detail = spawnError
+      ? spawnError.message
+      : `signal=${signal ?? 'none'} exit=${code ?? 'null'}`;
+    const stderr = this.stderr.trim();
+    const pending = [...this.pending.entries()];
+    this.pending.clear();
+    for (const [, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.cleanup();
+      entry.reject(
+        new ParadeskError(
+          isMissing ? ErrorCodes.NATIVE_BINARY_MISSING : ErrorCodes.NATIVE_ERROR,
+          isMissing
+            ? `paradesk-native binary not executable at ${this.bin}: ${spawnError?.message ?? ''}`
+            : `persistent paradesk-native serve exited (${detail}) while running ${entry.command}${stderr ? `; stderr=${stderr.slice(0, 500)}` : ''}`,
+          { command: entry.command },
+        ),
+      );
+    }
+  }
+
+  private drainStdout(child: ChildProcessWithoutNullStreams): void {
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf('\n');
+      if (newline < 0) break;
+      const line = this.stdoutBuffer.slice(0, newline).trim();
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      if (!line) continue;
+      let message: {
+        id?: unknown;
+        ok?: boolean;
+        data?: unknown;
+        error?: { code?: string; message?: string; exitCode?: number };
+      };
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!message || typeof message.id !== 'string') continue;
+      const entry = this.pending.get(message.id);
+      if (!entry) continue;
+      if (message.ok === true) {
+        entry.resolve(message.data);
+      } else {
+        const shape = message.error ?? {};
+        entry.reject(
+          mapNativeError(shape.code ?? 'native_error', shape.message ?? '', {
+            exitCode: shape.exitCode ?? null,
+            command: entry.command,
+          }),
+        );
+      }
+    }
+    if (this.child !== child) return;
+  }
+
+  send<T>(args: string[], options: NativeExecOptions = {}): Promise<T> {
+    const command = args[0] ?? 'unknown';
+    if (this.closed) {
+      return Promise.reject(new ParadeskError(ErrorCodes.NATIVE_ERROR, 'persistent paradesk-native process is closed'));
+    }
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = this.ensureChild();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
+    const id = `req-${process.pid}-${this.nextId++}`;
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        finish(() => reject(new ParadeskError(ErrorCodes.ABORTED, `paradesk-native ${command} was aborted`)));
+      };
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
+        this.pending.delete(id);
+        fn();
+      };
+      const timer = setTimeout(() => {
+        finish(() =>
+          reject(
+            new ParadeskError(ErrorCodes.TIMEOUT, `paradesk-native ${command} timed out after ${timeoutMs}ms`, {
+              command,
+              timeoutMs,
+            }),
+          ),
+        );
+      }, timeoutMs);
+      this.pending.set(id, {
+        command,
+        resolve: (value) => finish(() => resolve(value as T)),
+        reject: (err) => finish(() => reject(err)),
+        timer,
+        cleanup: () => options.signal?.removeEventListener('abort', onAbort),
+      });
+      if (options.signal) {
+        if (options.signal.aborted) {
+          onAbort();
+          return;
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const line = JSON.stringify({ id, command: args[0], args: args.slice(1) }) + '\n';
+      try {
+        child.stdin.write(line, (err) => {
+          if (err) {
+            finish(() =>
+              reject(
+                new ParadeskError(ErrorCodes.NATIVE_ERROR, `failed to write to persistent paradesk-native serve: ${err.message}`, {
+                  command,
+                }),
+              ),
+            );
+          }
+        });
+      } catch (err) {
+        finish(() =>
+          reject(
+            new ParadeskError(
+              ErrorCodes.NATIVE_ERROR,
+              `failed to write to persistent paradesk-native serve: ${err instanceof Error ? err.message : String(err)}`,
+              { command },
+            ),
+          ),
+        );
+      }
+    });
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    const child = this.child;
+    if (!child) return;
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      child.once('close', finish);
+      try {
+        child.stdin.end();
+      } catch {
+        /* ignore */
+      }
+      const killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          /* gone */
+        }
+        setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            /* gone */
+          }
+          finish();
+        }, 300).unref();
+      }, 800);
+      killTimer.unref();
+    });
+  }
 }
 
 export class NativeBridge {
   private readonly explicitPath?: string;
   private readonly defaultTimeoutMs: number;
+  private readonly mode: 'persistent' | 'oneshot';
   private cachedPath: string | null | undefined;
+  private persistentProcess: PersistentNativeProcess | null = null;
+  private closed = false;
 
   constructor(options: NativeBridgeOptions = {}) {
     this.explicitPath = options.binaryPath;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_NATIVE_TIMEOUT_MS;
+    const envMode = process.env.PARADESK_NATIVE_MODE;
+    this.mode = options.mode ?? (envMode === 'oneshot' ? 'oneshot' : 'persistent');
+  }
+
+  get transportMode(): 'persistent' | 'oneshot' {
+    return this.mode;
+  }
+
+  /** Gracefully close the persistent helper (if any). Safe to call multiple times. */
+  async close(): Promise<void> {
+    this.closed = true;
+    const proc = this.persistentProcess;
+    this.persistentProcess = null;
+    if (proc) await proc.close();
+  }
+
+  private requirePersistent(): PersistentNativeProcess {
+    const bin = this.requireBinary();
+    if (!this.persistentProcess || this.persistentProcess.bin !== bin) {
+      void this.persistentProcess?.close();
+      this.persistentProcess = new PersistentNativeProcess(bin, this.defaultTimeoutMs);
+    }
+    return this.persistentProcess;
   }
 
   get binaryPath(): string | null {
@@ -246,6 +543,12 @@ export class NativeBridge {
 
   /** Run an arbitrary paradesk-native command line and parse its JSON envelope. */
   run<T>(args: string[], options: NativeExecOptions & { command?: string } = {}): Promise<T> {
+    if (this.closed) {
+      return Promise.reject(new ParadeskError(ErrorCodes.NATIVE_ERROR, 'native bridge is closed'));
+    }
+    if (this.mode === 'persistent' && args[0] !== 'serve') {
+      return this.requirePersistent().send<T>(args, options);
+    }
     const bin = this.requireBinary();
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const command = options.command ?? args[0] ?? 'unknown';
@@ -433,6 +736,18 @@ export class NativeBridge {
 
   type(args: NativeActionInput, options?: NativeExecOptions): Promise<Record<string, unknown>> {
     return this.exec('type', args, options);
+  }
+
+  scroll(args: NativeActionInput, options?: NativeExecOptions): Promise<Record<string, unknown>> {
+    return this.exec('scroll', args, options);
+  }
+
+  pressKey(args: NativeActionInput, options?: NativeExecOptions): Promise<Record<string, unknown>> {
+    return this.exec('press-key', args, options);
+  }
+
+  wait(args: NativeActionInput, options?: NativeExecOptions): Promise<Record<string, unknown>> {
+    return this.exec('wait', args, options);
   }
 
   atomicPaste(args: NativeActionInput, options?: NativeExecOptions): Promise<NativeAtomicResult> {
