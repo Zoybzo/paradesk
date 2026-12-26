@@ -107,6 +107,17 @@ func cgWindowBounds(windowId: UInt32) -> CGRect? {
     return nil
 }
 
+func cgWindowIsOnScreen(windowId: UInt32) -> Bool? {
+    guard let raw = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]] else {
+        return nil
+    }
+    for entry in raw {
+        guard let wid = intValue(entry[kCGWindowNumber as String]), UInt32(wid) == windowId else { continue }
+        return (entry[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
+    }
+    return nil
+}
+
 func listWindows(appFilter: String?, pidFilter: pid_t?, allLayers: Bool) -> [[String: Any]] {
     let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {

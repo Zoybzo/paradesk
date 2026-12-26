@@ -212,6 +212,13 @@ describe('MCP stdio server', () => {
     expect(nativeSchema.properties).toHaveProperty('windowTitle');
     expect(nativeSchema.properties).toHaveProperty('timeoutMs');
     expect(nativeSchema.properties).toHaveProperty('pollMs');
+    expect(nativeSchema.properties).toHaveProperty('delivery');
+    expect(nativeSchema.properties.delivery.enum).toEqual(['background', 'focus-without-raise', 'micro-slice']);
+    expect(nativeSchema.properties).toHaveProperty('settleMs');
+    expect(nativeSchema.properties).toHaveProperty('sliceMs');
+    expect(nativeSchema.properties.settleMs.description).toContain('default 1000');
+    expect(nativeSchema.properties.sliceMs.description).toContain('default 1500');
+    expect(nativeSchema.properties.settleMs.description).toContain('AX polling');
     expect(nativeSchema.required).toEqual(['command', 'pid']);
     const treeSchema = byName.get('paradesk_native_tree').inputSchema;
     expect(treeSchema.properties).toHaveProperty('noManualAx');
@@ -334,6 +341,26 @@ describe('MCP stdio server', () => {
     });
     const nativeScrollBody = JSON.parse(nativeScrollOkShape.result.content[0].text);
     expect(nativeScrollBody.error?.code).not.toBe('invalid_request');
+    const nativeBadDelivery = await client.callTool('paradesk_native_action', {
+      command: 'scroll',
+      pid: 1,
+      windowId: 1,
+      x: 10,
+      y: 10,
+      dy: 300,
+      delivery: 'foreground',
+    });
+    expect(nativeBadDelivery.result.isError).toBe(true);
+    expect(JSON.parse(nativeBadDelivery.result.content[0].text).error.code).toBe('invalid_request');
+    const nativeBadSettle = await client.callTool('paradesk_native_action', {
+      command: 'atomic-paste',
+      pid: 1,
+      windowId: 1,
+      text: 'x',
+      settleMs: 6000,
+    });
+    expect(nativeBadSettle.result.isError).toBe(true);
+    expect(JSON.parse(nativeBadSettle.result.content[0].text).error.code).toBe('invalid_request');
 
     // probe-app requires an app name/bundle id.
     const probeMissing = await client.callTool('paradesk_probe_app', {});

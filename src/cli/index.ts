@@ -35,14 +35,14 @@ ENGINE B — macOS native helper (paradesk-native)
   paradesk native windows [--app <bundleId|name>] [--pid <pid>] [--all-layers]
   paradesk native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>] [--no-manual-ax]
   paradesk native screenshot --window-id <id> [--out <path>] [--format png|jpeg]
-  paradesk native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>)
+  paradesk native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>) [--delivery background|focus-without-raise|micro-slice]
   paradesk native set-value --pid <pid> --window-id <id> --index <n> --value <text>
-  paradesk native type --pid <pid> --window-id <id> --text <text>
-  paradesk native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line]
-  paradesk native press-key --pid <pid> --window-id <id> --key <combo>
+  paradesk native type --pid <pid> --window-id <id> --text <text> [--delivery ...]
+  paradesk native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line] [--delivery ...]
+  paradesk native press-key --pid <pid> --window-id <id> --key <combo> [--delivery ...]
   paradesk native wait --pid <pid> [--window-id <id>] (--text <substr> | --window-title <substr>) [--timeout-ms <ms>] [--poll-ms <ms>]
-  paradesk native atomic-paste --pid <pid> --window-id <id> --text <text> [--human-idle-ms <ms>] [--dry-run]
-  paradesk native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--human-idle-ms <ms>] [--dry-run]
+  paradesk native atomic-paste --pid <pid> --window-id <id> --text <text> [--delivery ...] [--settle-ms <ms>] [--slice-ms <ms>] [--human-idle-ms <ms>] [--dry-run]
+  paradesk native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--delivery ...] [--settle-ms <ms>] [--slice-ms <ms>] [--human-idle-ms <ms>] [--dry-run]
   Native commands go through the daemon so window locks / micro-slice locks and /status telemetry apply.
 `;
 
@@ -257,12 +257,12 @@ function printNative(command: string, data: unknown): void {
   }
   if (command === 'scroll') {
     const s = data as Record<string, any>;
-    console.log(`scroll window=${s.windowId} dy=${s.dy} dx=${s.dx ?? 0} unit=${s.unit} at=(${s.x},${s.y}) post=${s.postPath} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
+    console.log(`scroll window=${s.windowId} dy=${s.dy} dx=${s.dx ?? 0} unit=${s.unit} at=(${s.x},${s.y}) post=${s.postPath} delivery=${s.delivery ?? 'background'} focusActivated=${Boolean(s.focusActivated)} focusRestored=${s.focusRestored ?? true} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
     return;
   }
   if (command === 'press-key') {
     const s = data as Record<string, any>;
-    console.log(`press-key window=${s.windowId} key=${s.key} post=${s.postPath} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
+    console.log(`press-key window=${s.windowId} key=${s.key} post=${s.postPath} delivery=${s.delivery ?? 'background'} focusActivated=${Boolean(s.focusActivated)} focusRestored=${s.focusRestored ?? true} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
     return;
   }
   if (command === 'wait') {
@@ -605,6 +605,8 @@ async function handleNative(
       if (index !== undefined) args.index = index;
       if (x !== undefined) args.x = x;
       if (y !== undefined) args.y = y;
+      const delivery = flagString(flags, 'delivery');
+      if (delivery !== undefined) args.delivery = delivery;
       break;
     }
     case 'set-value': {
@@ -618,6 +620,8 @@ async function handleNative(
       args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
       args.windowId = flagNumber(flags, 'window-id', { required: true, integer: true });
       args.text = requiredFlagString(flags, 'text');
+      const delivery = flagString(flags, 'delivery');
+      if (delivery !== undefined) args.delivery = delivery;
       break;
     }
     case 'scroll': {
@@ -630,12 +634,16 @@ async function handleNative(
       const unit = flagString(flags, 'unit');
       if (dx !== undefined) args.dx = dx;
       if (unit !== undefined) args.unit = unit;
+      const delivery = flagString(flags, 'delivery');
+      if (delivery !== undefined) args.delivery = delivery;
       break;
     }
     case 'press-key': {
       args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
       args.windowId = flagNumber(flags, 'window-id', { required: true, integer: true });
       args.key = requiredFlagString(flags, 'key');
+      const delivery = flagString(flags, 'delivery');
+      if (delivery !== undefined) args.delivery = delivery;
       break;
     }
     case 'wait': {
@@ -661,6 +669,12 @@ async function handleNative(
       args.text = requiredFlagString(flags, 'text');
       const humanIdleMs = flagNumber(flags, 'human-idle-ms', { integer: true });
       if (humanIdleMs !== undefined) args.humanIdleMs = humanIdleMs;
+      const delivery = flagString(flags, 'delivery');
+      const settleMs = flagNumber(flags, 'settle-ms');
+      const sliceMs = flagNumber(flags, 'slice-ms');
+      if (delivery !== undefined) args.delivery = delivery;
+      if (settleMs !== undefined) args.settleMs = settleMs;
+      if (sliceMs !== undefined) args.sliceMs = sliceMs;
       if (flagBool(flags, 'dry-run')) args.dryRun = true;
       break;
     }
@@ -670,6 +684,12 @@ async function handleNative(
       args.key = requiredFlagString(flags, 'key');
       const humanIdleMs = flagNumber(flags, 'human-idle-ms', { integer: true });
       if (humanIdleMs !== undefined) args.humanIdleMs = humanIdleMs;
+      const delivery = flagString(flags, 'delivery');
+      const settleMs = flagNumber(flags, 'settle-ms');
+      const sliceMs = flagNumber(flags, 'slice-ms');
+      if (delivery !== undefined) args.delivery = delivery;
+      if (settleMs !== undefined) args.settleMs = settleMs;
+      if (sliceMs !== undefined) args.sliceMs = sliceMs;
       if (flagBool(flags, 'dry-run')) args.dryRun = true;
       break;
     }

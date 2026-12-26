@@ -60,14 +60,14 @@ const COMMAND_SCHEMAS: Record<NativeCommand, { required: string[]; optional: str
   frontmost: { required: [], optional: [] },
   tree: { required: ['pid'], optional: ['windowId', 'maxDepth', 'maxNodes', 'query', 'noManualAx'] },
   screenshot: { required: ['windowId'], optional: ['out', 'format', 'quality'] },
-  click: { required: ['pid', 'windowId'], optional: ['index', 'x', 'y'] },
+  click: { required: ['pid', 'windowId'], optional: ['index', 'x', 'y', 'delivery'] },
   'set-value': { required: ['pid', 'windowId', 'index', 'value'], optional: [] },
-  type: { required: ['pid', 'windowId', 'text'], optional: [] },
-  scroll: { required: ['pid', 'windowId', 'x', 'y', 'dy'], optional: ['dx', 'unit'] },
-  'press-key': { required: ['pid', 'windowId', 'key'], optional: [] },
+  type: { required: ['pid', 'windowId', 'text'], optional: ['delivery'] },
+  scroll: { required: ['pid', 'windowId', 'x', 'y', 'dy'], optional: ['dx', 'unit', 'delivery'] },
+  'press-key': { required: ['pid', 'windowId', 'key'], optional: ['delivery'] },
   wait: { required: ['pid'], optional: ['windowId', 'text', 'windowTitle', 'timeoutMs', 'pollMs'] },
-  'atomic-paste': { required: ['pid', 'windowId', 'text'], optional: ['humanIdleMs', 'dryRun'] },
-  'atomic-hotkey': { required: ['pid', 'windowId', 'key'], optional: ['humanIdleMs', 'dryRun'] },
+  'atomic-paste': { required: ['pid', 'windowId', 'text'], optional: ['humanIdleMs', 'dryRun', 'delivery', 'settleMs', 'sliceMs'] },
+  'atomic-hotkey': { required: ['pid', 'windowId', 'key'], optional: ['humanIdleMs', 'dryRun', 'delivery', 'settleMs', 'sliceMs'] },
 };
 
 const NUMBER_ARGS = new Set([
@@ -79,6 +79,8 @@ const NUMBER_ARGS = new Set([
   'x',
   'y',
   'humanIdleMs',
+  'settleMs',
+  'sliceMs',
   'quality',
   'dy',
   'dx',
@@ -86,7 +88,7 @@ const NUMBER_ARGS = new Set([
   'pollMs',
 ]);
 const BOOLEAN_ARGS = new Set(['allLayers', 'dryRun', 'noManualAx']);
-const STRING_ARGS = new Set(['app', 'query', 'out', 'format', 'value', 'text', 'key', 'unit', 'windowTitle']);
+const STRING_ARGS = new Set(['app', 'query', 'out', 'format', 'value', 'text', 'key', 'unit', 'windowTitle', 'delivery']);
 
 export const NATIVE_READ_COMMANDS: ReadonlySet<NativeCommand> = new Set([
   'permissions',
@@ -173,6 +175,18 @@ export function nativeArgsToCliFlags(command: string, rawArgs: Record<string, un
   }
   if (command === 'scroll' && args.unit !== undefined && args.unit !== 'pixel' && args.unit !== 'line') {
     throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`unit` must be `pixel` or `line`');
+  }
+  if (args.delivery !== undefined) {
+    const validDeliveries = new Set(['background', 'focus-without-raise', 'micro-slice']);
+    if (typeof args.delivery !== 'string' || !validDeliveries.has(args.delivery)) {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`delivery` must be `background`, `focus-without-raise`, or `micro-slice`');
+    }
+  }
+  if (args.settleMs !== undefined && ((args.settleMs as number) < 0 || (args.settleMs as number) > 5000)) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`settleMs` must be between 0 and 5000');
+  }
+  if (args.sliceMs !== undefined && (args.sliceMs as number) < 0) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`sliceMs` must be >= 0');
   }
 
   const flags: string[] = [];

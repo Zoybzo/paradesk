@@ -155,7 +155,7 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
   {
     name: 'paradesk_native_action',
     description:
-      'Run a directed native action on a window via paradeskd (per-window write lock for click/set-value/type/scroll/press-key; wait is read-only and takes no write lock; atomic-* also take the 50ms micro-slice lock): click, set-value, type, scroll, press-key, wait, atomic-paste, atomic-hotkey.',
+      'Run a directed native action on a window via paradeskd (per-window write lock for click/set-value/type/scroll/press-key; wait is read-only and takes no write lock; atomic-* also take the global micro-slice lock). delivery=background uses targeted SLEventPostToPid/CGEventPostToPid; focus-without-raise posts targeted input to the window without switching Space; micro-slice briefly activates the app/window and restores the previous frontmost app. Actions: click, set-value, type, scroll, press-key, wait, atomic-paste, atomic-hotkey.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -175,6 +175,9 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
         timeoutMs: { type: 'number', description: 'wait: timeout milliseconds (default 5000)' },
         pollMs: { type: 'number', description: 'wait: poll interval milliseconds (default 100)' },
         humanIdleMs: { type: 'number', description: 'atomic-*: wait for user HID idle (default 1500, 0 disables)' },
+        delivery: { type: 'string', enum: ['background', 'focus-without-raise', 'micro-slice'], description: 'Delivery strategy (default background). Use micro-slice for Electron/Qt apps that drop pure-background input; focus-without-raise is best-effort for AXPressable UI only.' },
+        settleMs: { type: 'number', description: 'atomic-*: settle window in ms while pasteboard contains new text (0..5000, default 1000; 0 uses sliceMs). In micro-slice mode AX polling can finish as soon as focused AXValue confirms consumption.' },
+        sliceMs: { type: 'number', description: 'atomic-*: critical-window budget in ms (dryRun default 50, real default 1500; covers activation, paste, consume wait, and clipboard restore)' },
         dryRun: { type: 'boolean', description: 'atomic-*: validate save/restore of clipboard and focus without posting keys' },
       },
       required: ['command', 'pid'],
@@ -296,13 +299,22 @@ function buildNativeAction(args: JsonObject): { command: NativeCommand; args: Re
     throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown native action \`${command}\`; expected one of ${NATIVE_ACTIONS.join(', ')}`);
   }
   const payload: Record<string, string | number | boolean | undefined> = {};
-  for (const key of ['pid', 'windowId', 'index', 'x', 'y', 'dy', 'dx', 'timeoutMs', 'pollMs', 'humanIdleMs'] as const) {
-    const value = optNumber(args, key, key !== 'x' && key !== 'y' && key !== 'dy' && key !== 'dx');
+  for (const key of ['pid', 'windowId', 'index', 'x', 'y', 'dy', 'dx', 'timeoutMs', 'pollMs', 'humanIdleMs', 'settleMs', 'sliceMs'] as const) {
+    const value = optNumber(args, key, key !== 'x' && key !== 'y' && key !== 'dy' && key !== 'dx' && key !== 'settleMs');
     if (value !== undefined) payload[key] = value;
   }
-  for (const key of ['value', 'text', 'key', 'unit', 'windowTitle'] as const) {
+  for (const key of ['value', 'text', 'key', 'unit', 'windowTitle', 'delivery'] as const) {
     const value = optString(args, key);
     if (value !== undefined) payload[key] = value;
+  }
+  if (payload.delivery !== undefined && !['background', 'focus-without-raise', 'micro-slice'].includes(String(payload.delivery))) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`delivery` must be `background`, `focus-without-raise`, or `micro-slice`');
+  }
+  if (payload.settleMs !== undefined && (Number(payload.settleMs) < 0 || Number(payload.settleMs) > 5000)) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`settleMs` must be between 0 and 5000');
+  }
+  if (payload.sliceMs !== undefined && Number(payload.sliceMs) < 0) {
+    throw new ParadeskError(ErrorCodes.INVALID_REQUEST, '`sliceMs` must be >= 0');
   }
   const dryRun = optBoolean(args, 'dryRun');
   if (dryRun !== undefined) payload.dryRun = dryRun;

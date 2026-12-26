@@ -12,14 +12,14 @@ USAGE
   paradesk-native windows [--app <bundleId|name>] [--pid <pid>] [--all-layers]
   paradesk-native screenshot --window-id <id> [--out <path>] [--format png|jpeg]
   paradesk-native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>] [--no-manual-ax]
-  paradesk-native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>)
+  paradesk-native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>) [--delivery background|focus-without-raise|micro-slice]
   paradesk-native set-value --pid <pid> --window-id <id> --index <n> --value <text>
-  paradesk-native type --pid <pid> --window-id <id> --text <text>
-  paradesk-native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line]
-  paradesk-native press-key --pid <pid> --window-id <id> --key <combo>
+  paradesk-native type --pid <pid> --window-id <id> --text <text> [--delivery background|focus-without-raise|micro-slice]
+  paradesk-native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line] [--delivery background|focus-without-raise|micro-slice]
+  paradesk-native press-key --pid <pid> --window-id <id> --key <combo> [--delivery background|focus-without-raise|micro-slice]
   paradesk-native wait --pid <pid> [--window-id <id>] (--text <substr> | --window-title <substr>) [--timeout-ms <ms>] [--poll-ms <ms>]
-  paradesk-native atomic-paste --pid <pid> --window-id <id> --text <text> [--human-idle-ms <ms>] [--dry-run]
-  paradesk-native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--human-idle-ms <ms>] [--dry-run]
+  paradesk-native atomic-paste --pid <pid> --window-id <id> --text <text> [--delivery background|focus-without-raise|micro-slice] [--settle-ms <ms>] [--slice-ms <ms>] [--human-idle-ms <ms>] [--dry-run]
+  paradesk-native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--delivery background|focus-without-raise|micro-slice] [--settle-ms <ms>] [--slice-ms <ms>] [--human-idle-ms <ms>] [--dry-run]
   paradesk-native frontmost
   paradesk-native serve            (persistent NDJSON stdio server)
 
@@ -102,14 +102,15 @@ struct ParadeskNative {
         case "click":
             let pid = try args.requiredPid()
             let windowId = try args.requiredWindowId()
+            let delivery = try DeliveryMode.parse(args.raw("delivery"))
             if args.raw("index") != nil {
                 let index = try args.requiredInt("index")
-                return try commandClickByIndex(pid: pid, windowId: windowId, index: index)
+                return try commandClickByIndex(pid: pid, windowId: windowId, index: index, delivery: delivery)
             }
             guard args.raw("x") != nil, args.raw("y") != nil else {
                 throw PError("invalid_request", "click requires either --index <n> or both --x <x> --y <y>", exitCode: 2)
             }
-            return try commandClickByCoordinates(pid: pid, windowId: windowId, x: try args.requiredDouble("x"), y: try args.requiredDouble("y"))
+            return try commandClickByCoordinates(pid: pid, windowId: windowId, x: try args.requiredDouble("x"), y: try args.requiredDouble("y"), delivery: delivery)
 
         case "set-value":
             let pid = try args.requiredPid()
@@ -126,7 +127,7 @@ struct ParadeskNative {
             guard let text = args.raw("text") else {
                 throw PError("invalid_request", "missing required --text", exitCode: 2)
             }
-            return try commandTypeText(pid: pid, windowId: windowId, text: text)
+            return try commandTypeText(pid: pid, windowId: windowId, text: text, delivery: try DeliveryMode.parse(args.raw("delivery")))
 
         case "scroll":
             let pid = try args.requiredPid()
@@ -138,7 +139,7 @@ struct ParadeskNative {
             }
             let dy = try args.requiredInt("dy")
             let dx = args.int("dx") ?? 0
-            return try commandScroll(pid: pid, windowId: windowId, x: x, y: y, dy: dy, dx: dx, unit: args.raw("unit") ?? "pixel")
+            return try commandScroll(pid: pid, windowId: windowId, x: x, y: y, dy: dy, dx: dx, unit: args.raw("unit") ?? "pixel", delivery: try DeliveryMode.parse(args.raw("delivery")))
 
         case "press-key":
             let pid = try args.requiredPid()
@@ -146,7 +147,7 @@ struct ParadeskNative {
             guard let key = args.raw("key"), !key.isEmpty else {
                 throw PError("invalid_request", "press-key requires --key <combo>", exitCode: 2)
             }
-            return try commandPressKey(pid: pid, windowId: windowId, key: key)
+            return try commandPressKey(pid: pid, windowId: windowId, key: key, delivery: try DeliveryMode.parse(args.raw("delivery")))
 
         case "wait":
             let pid = try args.requiredPid()

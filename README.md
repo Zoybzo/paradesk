@@ -5,7 +5,7 @@ Parallel desktop execution engine for multi-agent workflows on macOS.
 多个 AI Worker 并发操作同一台 Mac 时，常见的问题是抢同一个前台窗口、互相覆盖剪贴板，或者只能把整项任务排队串行执行。Paradesk（v0.2）把 **Chrome/Electron 后台 Tab（CDP）** 与 **原生 App 窗口（ScreenCaptureKit + Accessibility + 进程定向输入）** 统一到同一个本地守护进程，让不同 Worker 各用各的会话并行操作，而不抢占用户当前前台窗口与剪贴板。许可证为 **MIT + NO CLAUDE License (MITNC-1.0)**，详见 [License](#license)。
 
 - **Engine A — Chrome / Electron CDP 多 Tab 真并行**：复用运行中的 Chrome（默认 `http://127.0.0.1:9222`），为每个 Worker session 创建独立后台 Tab（`Target.createTarget({ background: true })`），注入焦点模拟与生命周期保活，导航后自动重注入；严格追踪 `ownedTargets`，绝不触碰既有 Tab。v0.2 新增 `upload-file`（`DOM.setFileInputFiles`，**100% 后台免系统文件弹窗**）与 `press-key`（`Input.dispatchKeyEvent` 后台按键/快捷键）。
-- **Engine B — macOS 原生后台并发 + 常驻引擎 + 50ms 微时间片**：Swift 6 独立可执行文件 `paradesk-native`，支持 `CGWindowListCopyWindowInfo` 窗口发现、`ScreenCaptureKit` 后台截被遮挡窗口、`AXUIElement` 无障碍树读取/语义动作、窗口定向 `CGEvent` / 运行时探测 SkyLight `SLEventPostToPid` 输入，以及带“人类优先避让”的 50ms 原子剪贴板/焦点恢复动作。v0.2 新增 `scroll`、`press-key`、`wait`、Electron/Chromium `AXManualAccessibility` 自动解锁，以及 `paradesk-native serve` 常驻 NDJSON 模式（消除每次 cold start）。
+- **Engine B — macOS 原生后台并发 + 常驻引擎 + 微时间片**：Swift 6 独立可执行文件 `paradesk-native`，支持 `CGWindowListCopyWindowInfo` 窗口发现、`ScreenCaptureKit` 后台截被遮挡窗口、`AXUIElement` 无障碍树读取/语义动作、窗口定向 `CGEvent` / 运行时探测 SkyLight `SLEventPostToPid` 输入，以及带“人类优先避让”的自适应微时间片原子剪贴板/焦点恢复动作（默认真实预算 1500ms；在 `micro-slice` 模式下通过 AX 焦点元素值确认粘贴已消费后提前恢复剪贴板，通常约 0.2–0.8s）。v0.2 新增 `scroll`、`press-key`、`wait`、Electron/Chromium `AXManualAccessibility` 自动解锁，以及 `paradesk-native serve` 常驻 NDJSON 模式（消除每次 cold start）。
 - **智能通道探测**：`paradesk probe-app --app <名称|bundleId>` 自动检测 CDP 端口、AX 可读性（含 manual AX 解锁前后对比与无 AXWindow 时的多节点兜底）并推荐 `cdp` / `native_ax` / `native_coords`；支持 `BaiduNetdisk` / `BaiduNetdisk_mac` / `百度网盘`、`aDrive` / `阿里云盘` 等别名匹配。
 - **统一入口**：本地 Unix Domain Socket 守护进程 `paradeskd`、友好 CLI `paradesk`、标准 stdio JSON-RPC 2.0 MCP Server `paradesk mcp`。
 
@@ -23,7 +23,7 @@ Parallel desktop execution engine for multi-agent workflows on macOS.
      ├─ LockManager
      │    ├─ withWindowLock(pid:windowId): same-window writes serialize, different windows parallel
      │    ├─ read commands (windows/tree/screenshot/...) take NO write lock
-     │    └─ withMicroSliceLock(): global mutex only for 50ms atomic-* actions
+     │    └─ withMicroSliceLock(): global mutex only for atomic-* micro-slice actions (AX-confirmed paste exits early; default real budget 1500ms)
      │
      ├─ Engine A: CDP WebSocket client (src/engines/cdp)
      │    GET /json/version → webSocketDebuggerUrl
@@ -45,7 +45,7 @@ Parallel desktop execution engine for multi-agent workflows on macOS.
           ├─ Input: directed CGEvent mouse / click / scroll / press-key + CGEventPostToPid
           │          runtime dlsym SkyLight SLEventPostToPid / _SLPSSetFrontProcessWithOptions
           ├─ Wait: read-only poll for AX text or window title (no lock, no focus steal)
-          └─ Atomic: 50ms micro-slice save/restore of frontmost app + general pasteboard text
+          └─ Atomic: micro-slice save/restore of frontmost app + general pasteboard text (AX-confirmed paste consumption)
 ```
 
 ## 目录结构
@@ -72,7 +72,7 @@ native/ParadeskNative/
     WindowDiscovery.swift      # CGWindowListCopyWindowInfo + NSWorkspace
     ScreenCapture.swift        # ScreenCaptureKit background screenshot + macOS 26 capture mutex
     Accessibility.swift        # manual AX unlock, AX tree, AXPress, AXSetValue
-    InputSynthesis.swift       # directed CGEvent click/type/scroll/press-key + 50ms atomic-paste/hotkey
+    InputSynthesis.swift       # directed CGEvent click/type/scroll/press-key + adaptive micro-slice atomic-paste/hotkey
     Wait.swift                 # read-only polling wait for AX text / window title
     SkyLight.swift             # runtime dlsym probes (no private framework hard link)
     Support.swift              # geometry, frontmost app, HID idle, permissions
@@ -179,7 +179,9 @@ paradesk native windows --app Gemini
 paradesk native tree --pid <pid> --window-id <window-id> --max-depth 6 --max-nodes 200
 paradesk native tree --pid <pid> --window-id <window-id> --no-manual-ax   # 对比：关闭 AXManualAccessibility 自动解锁
 paradesk native screenshot --window-id <window-id> --out /tmp/gemini.png --format png
-paradesk native scroll --pid <pid> --window-id <id> --x 200 --y 300 --dy -120 --dx 0 --unit pixel
+paradesk native scroll --pid <pid> --window-id <id> --x 200 --y 300 --dy 120 --dx 0 --unit pixel
+paradesk native scroll --pid <pid> --window-id <id> --x 200 --y 300 --dy 120 --delivery micro-slice   # Electron/Qt 前台内容滚动
+paradesk native click --pid <pid> --window-id <id> --x 120 --y 80 --delivery micro-slice
 paradesk native press-key --pid <pid> --window-id <id> --key Enter
 paradesk native wait --pid <pid> --window-id <id> --text 'Clicks: 3' --timeout-ms 3000 --poll-ms 25
 paradesk native wait --pid <pid> --window-title 'Done' --timeout-ms 5000
@@ -193,7 +195,8 @@ paradesk native click --pid <pid> --window-id <id> --x 120 --y 80
 paradesk native set-value --pid <pid> --window-id <id> --index 5 --value 'new text'
 paradesk native type --pid <pid> --window-id <id> --text 'hello'
 
-# 50ms 微时间片原子动作（默认 human-idle 1500ms；0 表示不等待；--dry-run 不发按键）
+# 自适应微时间片原子动作（默认 human-idle 1500ms；0 表示不等待；--dry-run 不发按键）
+# 非 dry-run 默认 settle-ms 1000、slice-ms 1500；micro-slice 下 AX 确认粘贴消费后提前恢复剪贴板
 paradesk native atomic-paste --pid <pid> --window-id <id> --text 'hello' --dry-run --human-idle-ms 0
 paradesk native atomic-hotkey --pid <pid> --window-id <id> --key 'cmd+v' --dry-run --human-idle-ms 0
 paradesk native atomic-paste --pid <pid> --window-id <id> --text 'hello' --human-idle-ms 1500
@@ -225,16 +228,18 @@ paradesk mcp
 - **后台截窗**：`SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)` 匹配 `windowId`，用 `SCContentFilter(desktopIndependentWindow:)` + `SCScreenshotManager.captureImage` 抓图到 PNG/JPEG（或 base64），被其他窗口遮挡也可截取，全程不激活、不置前目标 App。
 - **AX 树与 Electron/Chromium 解锁**：`AXUIElementCreateApplication(pid)`，按 `windowId` 定位对应 AXWindow，广度/深度有界遍历（`maxDepth` / `maxNodes`），返回每个节点的确定性 `index`、role / title / value / frame / enabled / actions，可用于 `click --index`（`AXPress`）与 `set-value`（`AXSetValue`）。读取前/发现无 AXWindow 根或节点过浅（≤2）时自动尝试设置 `AXManualAccessibility = true` 与 `AXEnhancedUserInterface = true`（属性不支持时忽略错误），短暂等待后重读一次，并在返回数据中附带 `manualAxAttempted`、`manualAxImproved`、`nodesBeforeManualAx`；`--no-manual-ax` 可关闭以便对比。`manualAxAttempted` 表示确实尝试过解锁（即使系统拒绝属性设置），`manualAxImproved` 仅在重读后出现 AXWindow 根或节点数增加时为 `true`。`probe-app` 的 `readable` 严格要求树中存在 `AXWindow`，只有菜单栏节点时如实判为不可用并推荐 `native_coords`。遍历带已访问元素去重，避免锁屏时自引用 AXApplication 造成死循环假节点。
 - **定向后台输入**：`click` 默认 AX 路径（`ax_press`），若元素不支持或未生效则回退到元素中心坐标的窗口定向 `CGEvent`；`click --x --y`、`type`、`scroll`、`press-key` 使用 `CGEvent` 并设置窗口字段 `91/92` 及 `mouseEventWindowUnderMousePointer` / `mouseEventWindowUnderMousePointerThatCanHandleThisEvent`；每个进程动态 `dlsym` 探测 SkyLight `SLEventPostToPid` / `_SLPSSetFrontProcessWithOptions` / `SLPSPostEventRecordTo`，探测成功走 `sl_post_to_pid`，失败安全降级到公开 `CGEventPostToPid`（`cg_post_to_pid`），返回实际 `postPath` 及调用前后 `frontmost` / `frontmostChanged` / `durationMs`。
-- **`scroll`**：窗口局部坐标 `(x, y)` 转屏幕坐标，构造 `CGEvent(scrollWheelEvent2Source:units:wheelCount:wheel1:wheel2:wheel3:)`（macOS `wheel1 = dy`，`wheel2 = dx`，`--unit pixel|line`）定向投递到目标窗口。
+- **投递模式 `--delivery`**：`background`（默认，纯后台定向事件，不激活目标 App）、`focus-without-raise`（运行时探测 SkyLight，尝试在不上屏/不提窗的前提下投递，失败或目标内容无响应时如实返回 `focusWithoutRaiseApplied=false`）、`micro-slice`（最短原子聚焦：`NSRunningApplication.activate(.activateAllWindows)`，等待目标成为 frontmost 且窗口 `isOnScreen` 并 settle，再用全局 `cghidEventTap` 输入，最后恢复原前台 App；用于 Electron/Qt 等忽略纯后台事件的 App）。返回 `delivery`、`frontmostBefore/During/After`、`focusSliceMs`、`focusRestored`、`postPath` 等字段。微时间片会短暂（实测约 0.4–1.1s）把目标 App 带到前台后再恢复，**不是 0 焦点变化**；需要 0 抢占时优先用纯后台 AXPress / `set-value` / `type` 路径。
+- **`scroll`**：窗口局部坐标 `(x, y)` 转屏幕坐标，构造 `CGEvent(scrollWheelEvent2Source:units:wheelCount:wheel1:wheel2:wheel3:)`（macOS `wheel1 = dy`，`wheel2 = dx`，`--unit pixel|line`）定向投递到目标窗口。`dy` 为正值表示向下滚动内容（显示更靠下的列表项），负值表示向上；内容已在顶部时负值滚轮不会产生像素变化。
 - **`press-key`**：复用 `parseKeyCombo`，发送绑定目标窗口的 keyDown + keyUp，可后台向非前台窗口发送普通键与组合键。
 - **`wait`**：只读轮询（不持写锁、不抢焦点、不写状态）等待 AX 树节点 title/value/description 或窗口标题包含指定子串（大小写不敏感）；命中返回 `{ matched: true, match: { kind, title?, value?, ... }, elapsedMs, polls }`，超时返回结构化错误 `wait_timeout`。
 - **常驻 `serve` 模式**：stdin 逐行读取 `{"id","command","args":[...]}`，每条请求在并发 `Task` 中派发（仅 `screenshot` 经进程内 async 串行 gate 保护 `SCScreenshotManager.captureImage` 临界区）；stdout 写入加 `NSLock`，严格输出单行 `{"id","ok":true,"data":...}` 并 `fflush`；EOF/SIGTERM 优雅退出。NativeBridge 默认按需拉起单个常驻子进程并多路复用请求（单请求超时、子进程异常退出拒绝在途请求并自动重建）；`PARADESK_NATIVE_MODE=oneshot` 可切回逐次 spawn。
-- **50ms 微时间片**（`atomic-paste` / `atomic-hotkey`）：
+- **自适应微时间片**（`atomic-paste` / `atomic-hotkey`）：
   1. 读取 `CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .anyInputEventType)` 判断 HID 空闲；若用户未空闲则等待达到 `--human-idle-ms`（默认 1500ms，`0` 不等待；最多等待 `humanIdleMs + 3000ms` 宽限），超时返回 `human_active` 错误而不打扰用户；
-  2. 记录 `frontmostApplication` 与 `NSPasteboard.general` 文本内容；
-  3. 在一次原子动作内执行粘贴/快捷键（临时写入目标文本 → 投递按键）；非 dry-run 会保持临界窗口到约 50ms 预算（或 `--slice-ms`）以让目标进程读取，随后立即退出临界区；
-  4. 立即恢复原剪贴板与原前台 App；
-  5. 输出 `postPath`、`durationMs`、`sliceBudgetMs: 50`、`sliceWithinBudget`、`clipboardRestored`、`clipboardContentMatchesOriginal`、`focusRestored`、`frontmostBefore/After`。`--dry-run` 不投递任何按键，仅验证剪贴板临时写入→读回→恢复及焦点记录链路。
+  2. 记录 `frontmostApplication` 与 `NSPasteboard.general` 实际内容（`NSPasteboardItem` 快照，不仅文本；包含图片等富剪贴板时可无损恢复）；
+  3. 非 dry-run 默认 `--settle-ms 1000`、`--slice-ms 1500`：临时写入目标文本后向目标定向/聚焦投递粘贴；`--delivery micro-slice` 的 `atomic-paste` 会以约 20ms 间隔轮询目标进程 AX 焦点元素的 `AXValue`，一旦确认包含新文本即视为目标已消费（`pasteConsumption: "ax_focused_value"`、`pasteConsumedConfirmed: true`，实测 Gemini 约 115–147ms；留 30ms 余量后恢复剪贴板），无需傻等完整 settle 窗口；若 settle 窗口超时则如实返回 `pasteConsumption: "settle_timeout"`、`pasteConsumedConfirmed: false`；
+  4. 恢复原剪贴板并校验内容哈希/像素/原始条目；恢复原前台 App 并验证稳定；
+  5. 输出 `postPath`、`durationMs`、`settleMs`、`sliceBudgetMs`、`sliceWithinBudget`、`pasteConsumption`、`pasteConsumeWaitMs`、`pasteConsumedConfirmed`、`clipboardRestored`、`clipboardContentMatchesOriginal`、`focusRestored`、`frontmostBefore/During/After`。`--dry-run` 不投递任何按键，仅验证剪贴板临时写入→读回→恢复及焦点记录链路。
+  - 实测教训：Electron（Gemini）在纯 `background` 下会忽略定向 `Cmd+V`，须用 `--delivery micro-slice`；且固定 120/200ms 就恢复剪贴板会把旧剪贴板内容粘进输入框（竞态），250–300ms 对纯文本可能够用但剪贴板为图片时又会失效，因此默认改为 AX 消费确认 + 1000/1500ms 上限。
 - **权限/错误**：`permissions` 返回 `accessibility`（`AXIsProcessTrusted`）、`screenRecording`（`CGPreflightScreenCaptureAccess`）、`skylight.available/frameworkLoaded/symbols`；无权限时返回 `permission_denied`，无匹配窗口返回 `window_not_found` 等，不会 crash 或无限等待。
 
 **并发锁模型（`paradeskd`）**
@@ -243,7 +248,7 @@ paradesk mcp
 | --- | --- |
 | `windows` / `apps` / `frontmost` / `tree` / `screenshot` / `wait` 等读操作 | 不加写锁（`wait` 全程只读轮询，不持写锁），全并发；`screenshot` 的图像抓取阶段因下述 macOS 26 限制在跨进程 flock 内串行，AX 树读取、CDP、微时间片 dry-run 仍可与其重叠；常驻 `serve` 内 `screenshot` 另有进程内串行 gate |
 | `click` / `set-value` / `type` / `scroll` / `press-key` 写操作 | 按 `pid:windowId` 取 `withWindowLock`：同窗口 FIFO 串行，不同窗口/不同 App 完全并行 |
-| `atomic-paste` / `atomic-hotkey` | 先取同窗口锁，再取全局 `withMicroSliceLock`（仅 50ms 级动作互斥，记录排队/执行/耗时分布），避免两个原子动作争抢前台与剪贴板 |
+| `atomic-paste` / `atomic-hotkey` | 先取同窗口锁，再取全局 `withMicroSliceLock`（仅原子微时间片动作互斥；默认真实预算 1500ms，AX 确认粘贴消费后提前结束；记录排队/执行/耗时分布），避免两个原子动作争抢前台与剪贴板 |
 | Chrome CDP 多 Tab | 不占原生窗口锁；与原生截图/AX 读取跨 App 并行 |
 
 `GET /status`（`paradesk status --json`）返回活跃 sessions、owned targets、running operations、每窗口锁与微时间片锁的 queued/active/耗时分布、CDP probe 与 native binary/permissions。
@@ -276,28 +281,57 @@ paradesk mcp
 | `paradesk_native_windows` | `{ app?, pid?, allLayers? }` | 窗口列表（只读） |
 | `paradesk_native_tree` | `{ pid, windowId?, maxDepth?, maxNodes?, query?, noManualAx? }` | 有界 AX 树（只读）；默认可触发 AXManualAccessibility 自动解锁 |
 | `paradesk_native_screenshot` | `{ windowId, out?, format?, quality? }` | ScreenCaptureKit 后台截窗 |
-| `paradesk_native_action` | `{ command, pid, windowId?, index?, x?, y?, value?, text?, key?, dx?, dy?, unit?, windowTitle?, timeoutMs?, pollMs?, humanIdleMs?, dryRun? }` | `click / set-value / type / scroll / press-key / wait / atomic-paste / atomic-hotkey`（`wait` 可省略 `windowId`） |
+| `paradesk_native_action` | `{ command, pid, windowId?, index?, x?, y?, value?, text?, key?, dx?, dy?, unit?, windowTitle?, timeoutMs?, pollMs?, humanIdleMs?, delivery?, settleMs?, sliceMs?, dryRun? }` | `click / set-value / type / scroll / press-key / wait / atomic-paste / atomic-hotkey`（`wait` 可省略 `windowId`；`delivery=background|focus-without-raise|micro-slice`，atomic 默认 `settleMs=1000`、`sliceMs=1500`） |
 
 ## 安全边界
 
 - **Chrome**：只关闭/操作自己 `Target.createTarget` 创建的 `targetId`；启动、退出、TTL、异常路径均自动清理；绝不读取/修改用户既有 Tab 的内容（测试只读 `/json/list` 核对 Tab 数量与 ID）。
-- **原生 App**：实机验收对用户正在运行的 App（Gemini、Finder、夸克、百度网盘等）只做**只读**操作（列表、ScreenCaptureKit 截窗、AX 读树、`atomic-* --dry-run`）；`atomic-* --dry-run` 会临时写入并恢复剪贴板、校验前后内容一致，不发送任何真实按键。不修改或关闭用户 App。
+- **原生 App**：常规自动化验收（`verify:chrome` / `verify:cross-app` / `verify:e2e-interactive`）对用户正在运行的 App 只做**只读**操作（列表、ScreenCaptureKit 截窗、AX 读树、`atomic-* --dry-run`）。在用户明确授权的第三方 App 无害写操作专项测试中，才对新开对话或非破坏性 UI 控件执行真实输入/点击/滚动；严禁删除、移动、重命名、分享、上传/下载文件、点击付费/退出登录/清空记录等操作；测试结束恢复剪贴板与焦点，并清理临时截图。`atomic-* --dry-run` 会临时写入并恢复剪贴板、校验前后内容一致，不发送任何真实按键。不修改或关闭用户 App。
 - **自动化测试**：`.paradesk-test-artifacts/` 已被 gitignore，包含测试截图与 JSON 报告；测试使用隔离的临时 Unix socket 与本地 HTTP server，不访问外部网络。
 
 ## 实机验证结果
 
 实测环境：macOS 26.6.2 (arm64)，Swift 6.3.3，Node v23.10.0，Chrome 159.0.8154.110（CDP `http://127.0.0.1:9222`）。最新一轮验收在**桌面解锁状态**下运行：`frontmost` 基线为真实前台应用（Orca），三组实机验证全部完整 `PASS`，`verify:cross-app` 的 `limitations` 为空数组。以下数据已去敏：不包含用户目录、本机进程/窗口 ID、剪贴板具体哈希或用户窗口内容。
 
+### 真实第三方 App 无害写操作实弹测试（2026-12-27）
+
+在桌面解锁期间，经用户明确授权，对真实运行的 `Gemini.app`、`百度网盘`（`BaiduNetdisk_mac`）、`夸克`（`Quark`）执行**无害、可逆**的真实写操作，用操作前后 `AXUIElement` 状态与 `ScreenCaptureKit` 截图的像素差异（阈值 8，`pixdiff`）客观判定是否生效，不以事件投递 API 返回成功为准。未执行删除、移动、分享、上传/下载文件、付费或修改账号设置等操作；临时截图均位于 gitignored 的 `.paradesk-test-artifacts/` 并在测试后清理。
+
+| App | 动作 | 模式 / 结果 | 客观铁证与耗时 |
+| --- | --- | --- | --- |
+| Gemini.app | AX 读树（后台/被遮挡） | ✅ 原生 AXWindow 可读；`set-value` / `type` 后台输入成功 | `set-value` 写入 AXTextArea：像素 diff **0.215%**（仅输入框区域）；后台 `type`：diff **0.118%**；`frontmost` 采样全程未变（0 变化） |
+| Gemini.app | `click --index`（AXPress）新建对话 / 发送 | ✅ 纯后台成功，无需激活 | 新对话：diff **64.752%**，`path=ax_press`，`frontmostChanged=false`；后台发送：`durationMs≈1.64s`，`frontmost` 不变；随后 AX 深度树出现用户消息与回复文本 `OK`，会话标题从新对话变为 `Live Test Response`（发送后相对发送前 diff **57.632%**） |
+| Gemini.app | 纯后台 `atomic-paste`（定向 Cmd+V） | ❌ 被 Electron 忽略 | 输入框保持空、像素 diff **0%**；约 141ms 内恢复剪贴板且焦点不变。结论：Gemini 后台纯输入应改用 `set-value` / `type` |
+| Gemini.app | `micro-slice` 真实 `atomic-paste` | ✅ 最终通过（需 AX 消费确认） | 修复前固定 settle 120ms / 200ms 有剪贴板恢复竞态，输入框粘出**旧剪贴板文本**；固定 250ms / 300ms 仅在剪贴板为纯文本时成功，剪贴板含图片（macOS 富剪贴板）时 300ms 仍失败。最终改为 `settleMs=1000`、`sliceMs=1500` + 轮询焦点 AXValue：AX 确认约 **115ms** 消费、恢复剪贴板并校验原富剪贴板逐项一致，`durationMs≈256ms`、`totalDurationMs≈783ms`、`focusSliceMs≈771ms`，输入框值精确等于目标文本且不含旧剪贴板内容；`frontmost` 仅在微时间片内切到 Gemini 后恢复 Chrome |
+| Gemini.app | 并发 Chrome 后台 Tab Worker | ✅ 真重叠 | Gemini 微时间片激活窗口期间（约 283ms 重叠），Chrome 后台 Tab 输入、点击、DOM/JS 计数推进、截图全部成功；既有 3 个 Tab 未动、自建 Tab 已关闭 |
+| 百度网盘 | 纯后台 `scroll`（内容区 dy=+300） | ❌ 被吞 | 前后截图像素 diff **0%**（0 changed pixels），前台保持其他 App |
+| 百度网盘 | 纯后台坐标 `click` | ❌ 被吞 | 前后像素 diff **0%**，`sl_post_to_pid` 返回成功但 UI 无变化 |
+| 百度网盘 | `focus-without-raise` `scroll` | ❌ 不可靠 | 内容区 0 变化（仅标题栏 1452 px / 0.047% 左侧彩点）；且异步激活会导致短暂/延迟前台切换 |
+| 百度网盘 | `micro-slice` `scroll`（+300 然后 -300） | ✅ 内容真正滚动 | `dy=+300` 后 diff **1.214%**（截图像素实证文件列表向下滚动，视觉确认行从顶部文件夹变为下部文件夹）；随后 `dy=-300` 回到顶部，diff 回到 0；单次约 0.8s（`focusSliceMs≈772ms`），恢复原前台 |
+| 百度网盘 | `micro-slice` 坐标 `click` 左侧「传输」→「首页」 | ✅ 生效（纯无害导航） | 修复后点击「传输」：diff **35.605%**（列表页切换，未触碰任何文件项）；再点「首页」回到首页；两次均恢复原前台。返回首页后截图较最早基线 diff 4.763%，来自用户恢复操作/界面状态变化，非删除或移动操作（全程未点击文件操作/删除/分享按钮） |
+| 夸克 | 纯后台 `scroll`（内容区 dy=+300） | ❌ 被吞 | 前后 diff **0%**（0 changed pixels） |
+| 夸克 | 纯后台坐标 `click` | ❌ 被吞 | 点击弹窗关闭 X 前后 diff **0%**，弹窗仍在 |
+| 夸克 | `micro-slice` `scroll` +300 / 返回 | ✅ 内容滚动 | 列表内容区 diff **50.623%**（`2760×1560` 截图），随后反向滚动恢复 |
+| 夸克 | `micro-slice` 坐标 `click`：关闭分享链接弹窗 → 「传输」→「首页」 | ✅ 生效（纯无害导航） | 关闭 X（窗口局部坐标 `963,262`）后 diff **80.652%**；修复点击后稳定等待，点击「传输」后 diff **18.501%**（人工点击参照 18.482%）；点「首页」后与人工首页参照 diff **0.079%**；全流程约 0.9–1.1s/次，结束后恢复原前台 |
+
+实测暴露并修复的实现问题：
+
+1. **后端默认参数过小 + 剪贴板恢复竞态（`atomic-paste`）**：默认 `settleMs=120 / sliceMs=200` 时，实测 Gemini 在宏微时间片内 `Cmd+V` 还没读取剪贴板就恢复了旧内容，导致粘出旧剪贴板文本；剪贴板为图片时更长 fixed settle 也会失败。修复为 `InputSynthesis.swift` 默认 `settleMs=1000`、真实 `sliceMs=1500`（`dryRun` 仍 50ms），并在 `micro-slice` 粘贴时通过 `AXUIElement` 焦点元素 `AXValue` 轮询确认目标已消费新文本（`pasteConsumption=ax_focused_value`，通常 ~115–147ms）后短暂余量即恢复；剪贴板恢复改为 `NSPasteboardItem` 快照校验（支持图片/富内容），返回 `pasteConsumedConfirmed` / `pasteConsumeWaitMs`。MCP schema 与 README 同步更新。
+2. **微时间片激活 settle 不足 / 坐标点击被吞**：实测 Electron（Gemini）与 Qt/自定义框架（百度网盘、夸克）在 `NSApp.isActive == false` 时可读部分 AX，但定向 `SLEventPostToPid` / `CGEventPostToPid` 的坐标点击与滚轮常被吞；`_SLPSSetFrontProcessWithOptions` + `SLPSPostEventRecordTo` 的 focus-without-raise 在百度网盘上内容区仍不响应（仅标题栏有反应）且异步焦点不稳。修复为可用的 `micro-slice` 路径：`NSRunningApplication.activate(.activateAllWindows)` 后等待目标成为 `frontmost` 且 `CGWindowList` 确认窗口 on-screen（实测 40ms 过早，增加 ~120ms settle），使用全局 `cghidEventTap` 输入，点击前后有明确 warp/post settle，统一走 `finishMicroSlice` 恢复原前台并校验；`scroll`/`click`/`type`/`press-key`/`atomic-*` 都支持 `--delivery micro-slice`，并在 JSON 结果如实标注 `delivery="micro_slice"` / `focusSliceMs` / `frontmostBefore/During/After` / `focusRestored`。`focus-without-raise` 在限位返回 `focusWithoutRaiseApplied`，不谎称成功。
+3. **AX 深层节点截断与索引一致性**：Gemini 回复文本位于 AX 深度 9，默认 `tree`（`maxDepth=8`）看不到回复叶子；而 `click/set-value --index` 仍按默认默认深度收集索引，若把 `tree --max-depth 20` 的 index 直接传给点击会错位。建议：`tree --max-depth 20 --max-nodes 3000` 仅用于读取深层回复；按索引写操作使用默认 `tree` 输出的 index。
+
+诚实边界：`Gemini.app` 是三者中唯一暴露原生 `AXWindow` 树的应用，因此纯后台 `AXPress` / `set-value` / `type` 可 0 焦点变化完成对话与输入；Electron 的纯后台 `Cmd+V` 与百度网盘/夸克的坐标/滚轮在纯后台不可用，必须付出 0.4–1.1s 的短暂激活微时间片（会切换当前 Space/前台再恢复，并非零打扰）；`focus-without-raise` 当前不是可靠替代。夸克与百度网盘无 `AXWindow`，只能坐标输入。`dy` 正值向下列表；在顶部向上滚不会产生像素差。显示器休眠/锁屏会阻断全部 AX 截图与交互，必须解锁桌面运行。
+
 ### 单元测试（`npm test`）
 
 ```text
 ✓ test/cdp-manager.test.ts (8 tests)
 ✓ test/mcp-server.test.ts (1 test)        # 真实子进程 stdio: initialize → tools/list → tools/call（含 upload-file/press-key/probe_app/scroll/wait 参数）
-✓ test/native-bridge.test.ts (5 tests)    # 常驻 NDJSON 路由、乱序响应、崩溃重建、超时、oneshot 切换
+✓ test/native-bridge.test.ts (8 tests)    # 常驻 NDJSON 路由、乱序响应、崩溃重建、超时、oneshot 切换、自适应 atomic 默认值与 AX 粘贴确认契约、参数校验
 ✓ test/lock-manager.test.ts (5 tests)
 ✓ test/probe.test.ts (3 tests)            # 应用别名/下划线匹配、window_not_found 时 app-level 兜底
 Test Files  5 passed (5)
-Tests       22 passed (22)
+Tests       25 passed (25)
 ```
 
 ### `npm run verify:e2e-interactive`（run `9aa35a09`）

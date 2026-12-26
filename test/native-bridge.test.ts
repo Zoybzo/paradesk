@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NativeBridge } from '../src/engines/native/bridge.js';
+import { NativeBridge, nativeArgsToCliFlags } from '../src/engines/native/bridge.js';
 import { ErrorCodes, ParadeskError } from '../src/errors.js';
 
 const FAKE_NATIVE = `#!/usr/bin/env node
@@ -242,5 +242,49 @@ describe('NativeBridge persistent NDJSON transport', () => {
       }
     }
     expect(alive).toBe(false);
+  });
+});
+
+describe('native delivery / settle argument validation', () => {
+  it('passes delivery, settleMs and sliceMs through to CLI flags', () => {
+    expect(nativeArgsToCliFlags('scroll', { pid: 1, windowId: 2, x: 3, y: 4, dy: 300, delivery: 'micro-slice' })).toEqual(
+      expect.arrayContaining(['--delivery=micro-slice', '--dy=300']),
+    );
+    expect(nativeArgsToCliFlags('click', { pid: 1, windowId: 2, index: 7, delivery: 'focus-without-raise' })).toContain(
+      '--delivery=focus-without-raise',
+    );
+    expect(
+      nativeArgsToCliFlags('atomic-paste', {
+        pid: 1,
+        windowId: 2,
+        text: 'hello',
+        delivery: 'micro-slice',
+        settleMs: 120,
+        sliceMs: 300,
+      }),
+    ).toEqual(expect.arrayContaining(['--delivery=micro-slice', '--settle-ms=120', '--slice-ms=300']));
+    // kebab-case input and snake-ish names both normalize to camelCase then back to flags.
+    expect(nativeArgsToCliFlags('atomic-hotkey', { pid: 1, windowId: 2, key: 'cmd+c', 'settle-ms': 80 })).toContain('--settle-ms=80');
+  });
+
+  it('keeps adaptive atomic defaults and AX paste-confirmation contract in the Swift worker', () => {
+    const swift = fs.readFileSync(
+      new URL('../native/ParadeskNative/Sources/ParadeskNative/InputSynthesis.swift', import.meta.url),
+      'utf8',
+    );
+    expect(swift).toContain('kind == "atomic-paste"');
+    expect(swift).toContain('args.double("slice-ms") ?? (dryRun ? 50.0 : 1500.0)');
+    expect(swift).toContain('explicitSettle ?? 1000.0');
+    expect(swift).toContain('waitForMicroSlicePasteConsumption');
+    expect(swift).toContain('"pasteConsumption"');
+    expect(swift).toContain('"pasteConsumedConfirmed"');
+  });
+
+  it('rejects unknown delivery modes, bad settle/slice ranges and non-numeric values', () => {
+    expect(() => nativeArgsToCliFlags('scroll', { pid: 1, windowId: 2, x: 1, y: 2, dy: 3, delivery: 'foreground' })).toThrowError(/delivery/);
+    expect(() => nativeArgsToCliFlags('atomic-paste', { pid: 1, windowId: 2, text: 'x', settleMs: -1 })).toThrowError(/settleMs/);
+    expect(() => nativeArgsToCliFlags('atomic-paste', { pid: 1, windowId: 2, text: 'x', settleMs: 5001 })).toThrowError(/settleMs/);
+    expect(() => nativeArgsToCliFlags('atomic-paste', { pid: 1, windowId: 2, text: 'x', sliceMs: -5 })).toThrowError(/sliceMs/);
+    expect(() => nativeArgsToCliFlags('atomic-paste', { pid: 1, windowId: 2, text: 'x', settleMs: 'fast' })).toThrowError(/finite number/);
   });
 });

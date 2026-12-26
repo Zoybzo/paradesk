@@ -36,6 +36,17 @@ func axValueText(_ element: AXUIElement) -> String? {
     return nil
 }
 
+/// Read the focused element's AXValue directly from the application element.
+/// This avoids a full tree walk and works even when the target app is in the
+/// background (verified on Gemini.app). Used to confirm a micro-slice paste
+/// was consumed before restoring the user's clipboard.
+func focusedElementValue(pid: pid_t) -> String? {
+    let app = AXUIElementCreateApplication(pid)
+    guard let raw = copyAXAttr(app, kAXFocusedUIElementAttribute) else { return nil }
+    let element = raw as! AXUIElement
+    return axString(element, kAXValueAttribute)
+}
+
 func axActions(_ element: AXUIElement) -> [String] {
     var names: CFArray?
     let err = AXUIElementCopyActionNames(element, &names)
@@ -381,9 +392,26 @@ func commandTree(pid: pid_t, windowId: UInt32?, maxDepth: Int?, maxNodes: Int?, 
 
 // MARK: - Semantics actions
 
+// AXPress/set-value used to always collect the default 400-node prefix, which
+// made deep controls (e.g. Gemini's textarea at index 420) unreachable. Grow
+// the traversal on demand while keeping the default tree command compact.
+private let indexedTreeHardCap = 20_000
+
+private func collectAXTreeForIndex(pid: pid_t, windowId: UInt32, index: Int) throws -> AXTreeCollection {
+    var limit = max(defaultTreeMaxNodes, max(1, index + 1))
+    while true {
+        let capped = min(limit, indexedTreeHardCap)
+        let collected = try collectAXTree(pid: pid, windowId: windowId, maxDepth: defaultTreeMaxDepth, maxNodes: capped, query: nil)
+        if index < collected.elements.count || !collected.truncated || capped >= indexedTreeHardCap {
+            return collected
+        }
+        limit = min(indexedTreeHardCap, capped * 2)
+    }
+}
+
 func commandSetValue(pid: pid_t, windowId: UInt32, index: Int, value: String) throws -> [String: Any] {
     let started = monoMs()
-    let collected = try collectAXTree(pid: pid, windowId: windowId, maxDepth: defaultTreeMaxDepth, maxNodes: defaultTreeMaxNodes, query: nil)
+    let collected = try collectAXTreeForIndex(pid: pid, windowId: windowId, index: index)
     guard index >= 0, index < collected.elements.count else {
         throw PError("invalid_request", "index \(index) out of range: tree traversal visited \(collected.elements.count) elements", exitCode: 2)
     }
@@ -407,6 +435,7 @@ func commandSetValue(pid: pid_t, windowId: UInt32, index: Int, value: String) th
     let readBack = axValueText(element)
     return [
         "path": "ax_set_value",
+        "delivery": "background",
         "pid": Int(pid),
         "windowId": Int(windowId),
         "index": index,
@@ -421,9 +450,9 @@ func commandSetValue(pid: pid_t, windowId: UInt32, index: Int, value: String) th
     ]
 }
 
-func commandClickByIndex(pid: pid_t, windowId: UInt32, index: Int) throws -> [String: Any] {
+func commandClickByIndex(pid: pid_t, windowId: UInt32, index: Int, delivery: DeliveryMode = .background) throws -> [String: Any] {
     let started = monoMs()
-    let collected = try collectAXTree(pid: pid, windowId: windowId, maxDepth: defaultTreeMaxDepth, maxNodes: defaultTreeMaxNodes, query: nil)
+    let collected = try collectAXTreeForIndex(pid: pid, windowId: windowId, index: index)
     guard index >= 0, index < collected.elements.count else {
         throw PError("invalid_request", "index \(index) out of range: tree traversal visited \(collected.elements.count) elements", exitCode: 2)
     }
@@ -440,6 +469,7 @@ func commandClickByIndex(pid: pid_t, windowId: UInt32, index: Int) throws -> [St
             let after = frontmostInfo()
             return [
                 "path": "ax_press",
+                "delivery": "background",
                 "pid": Int(pid),
                 "windowId": Int(windowId),
                 "index": index,
@@ -467,7 +497,7 @@ func commandClickByIndex(pid: pid_t, windowId: UInt32, index: Int) throws -> [St
         )
     }
     let center = CGPoint(x: fx + fw / 2.0, y: fy + fh / 2.0)
-    let clickResult = try sendTargetedClick(pid: pid, windowId: windowId, globalPoint: center, frontmostBefore: before)
+    let clickResult = try sendTargetedClick(pid: pid, windowId: windowId, globalPoint: center, frontmostBefore: before, delivery: delivery)
     var result = clickResult
     result["path"] = clickResult["postPath"] ?? "cg_post_to_pid"
     result["fallbackFrom"] = "ax_press_unavailable"
