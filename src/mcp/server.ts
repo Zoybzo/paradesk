@@ -27,8 +27,8 @@ import {
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
-const BROWSER_ACTIONS = ['navigate', 'click', 'type', 'eval', 'snapshot', 'screenshot', 'wait'] as const;
-const NATIVE_ACTIONS: NativeCommand[] = ['click', 'set-value', 'type', 'atomic-paste', 'atomic-hotkey'];
+const BROWSER_ACTIONS = ['navigate', 'click', 'type', 'eval', 'snapshot', 'screenshot', 'wait', 'upload-file', 'press-key'] as const;
+const NATIVE_ACTIONS: NativeCommand[] = ['click', 'set-value', 'type', 'scroll', 'press-key', 'wait', 'atomic-paste', 'atomic-hotkey'];
 
 const TOOL_DEFINITIONS: MCPToolDefinition[] = [
   {
@@ -54,7 +54,7 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
   {
     name: 'paradesk_browser_action',
     description:
-      'Run a concurrent action in an owned background tab: navigate, click (CSS selector or x/y), type, eval, snapshot, screenshot, wait.',
+      'Run a concurrent action in an owned background tab: navigate, click (CSS selector or x/y), type, eval, snapshot, screenshot, wait, upload-file (background DOM.setFileInputFiles, no file dialog), press-key (background key combo).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,6 +70,8 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
         format: { type: 'string', enum: ['png', 'jpeg'], description: 'screenshot format' },
         quality: { type: 'number', description: 'screenshot JPEG quality 0-100' },
         timeoutMs: { type: 'number', description: 'wait: timeout milliseconds' },
+        files: { type: 'array', items: { type: 'string' }, description: 'upload-file: absolute or relative file paths to attach to <input type="file">' },
+        key: { type: 'string', description: 'press-key: key or combo, e.g. Enter, Tab, cmd+v, ctrl+shift+p' },
       },
       required: ['sessionId', 'action'],
       additionalProperties: false,
@@ -114,8 +116,23 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
         maxDepth: { type: 'number', description: 'Depth limit (default 8)' },
         maxNodes: { type: 'number', description: 'Node budget (default 400)' },
         query: { type: 'string', description: 'Case-insensitive substring filter on role/title/value' },
+        noManualAx: { type: 'boolean', description: 'Disable automatic AXManualAccessibility/AXEnhancedUserInterface unlock (comparison/debug)' },
       },
       required: ['pid'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'paradesk_probe_app',
+    description:
+      'Read-only smart channel probe for a running app: lists pids/windows, detects Electron/Chromium --remote-debugging-port CDP, probes AX tree readability (with manual accessibility unlock), and recommends cdp | native_ax | native_coords.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: 'App name or bundle id (case-insensitive)' },
+        pid: { type: 'number', description: 'Optional exact process id' },
+      },
+      required: ['app'],
       additionalProperties: false,
     },
   },
@@ -138,23 +155,29 @@ const TOOL_DEFINITIONS: MCPToolDefinition[] = [
   {
     name: 'paradesk_native_action',
     description:
-      'Run a directed native action on a window via paradeskd (per-window write lock; atomic-* also take the 50ms micro-slice lock): click, set-value, type, atomic-paste, atomic-hotkey.',
+      'Run a directed native action on a window via paradeskd (per-window write lock for click/set-value/type/scroll/press-key; wait is read-only and takes no write lock; atomic-* also take the 50ms micro-slice lock): click, set-value, type, scroll, press-key, wait, atomic-paste, atomic-hotkey.',
     inputSchema: {
       type: 'object',
       properties: {
         command: { type: 'string', enum: NATIVE_ACTIONS },
         pid: { type: 'number' },
-        windowId: { type: 'number' },
+        windowId: { type: 'number', description: 'Required for all commands except wait' },
         index: { type: 'number', description: 'AX tree node index (click/set-value)' },
-        x: { type: 'number', description: 'Window-local x (click fallback)' },
-        y: { type: 'number', description: 'Window-local y (click fallback)' },
+        x: { type: 'number', description: 'Window-local x (click fallback / scroll anchor)' },
+        y: { type: 'number', description: 'Window-local y (click fallback / scroll anchor)' },
         value: { type: 'string', description: 'set-value: new AX value' },
-        text: { type: 'string', description: 'type/atomic-paste: text' },
-        key: { type: 'string', description: 'atomic-hotkey: key combo, e.g. "cmd+v"' },
+        text: { type: 'string', description: 'type/atomic-paste: text; wait: substring to await' },
+        key: { type: 'string', description: 'press-key/atomic-hotkey: key combo, e.g. "cmd+v", "Enter"' },
+        dy: { type: 'number', description: 'scroll: vertical wheel delta' },
+        dx: { type: 'number', description: 'scroll: horizontal wheel delta' },
+        unit: { type: 'string', enum: ['pixel', 'line'], description: 'scroll: wheel unit (default pixel)' },
+        windowTitle: { type: 'string', description: 'wait: substring to await in a window title' },
+        timeoutMs: { type: 'number', description: 'wait: timeout milliseconds (default 5000)' },
+        pollMs: { type: 'number', description: 'wait: poll interval milliseconds (default 100)' },
         humanIdleMs: { type: 'number', description: 'atomic-*: wait for user HID idle (default 1500, 0 disables)' },
         dryRun: { type: 'boolean', description: 'atomic-*: validate save/restore of clipboard and focus without posting keys' },
       },
-      required: ['command', 'pid', 'windowId'],
+      required: ['command', 'pid'],
       additionalProperties: false,
     },
   },
@@ -242,6 +265,16 @@ function buildBrowserAction(args: JsonObject): BrowserAction {
       const quality = optNumber(args, 'quality');
       return { action: 'screenshot', ...(out ? { out } : {}), ...(format ? { format } : {}), ...(quality !== undefined ? { quality } : {}) };
     }
+    case 'upload-file': {
+      const selector = reqString(args, 'selector');
+      const files = args.files;
+      if (!Array.isArray(files) || files.length === 0 || files.some((f) => typeof f !== 'string' || f.length === 0)) {
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file requires a non-empty `files` array of strings');
+      }
+      return { action: 'upload-file', selector, files: files as string[] };
+    }
+    case 'press-key':
+      return { action: 'press-key', key: reqString(args, 'key') };
     case 'wait': {
       const selector = optString(args, 'selector');
       const text = optString(args, 'text');
@@ -263,18 +296,24 @@ function buildNativeAction(args: JsonObject): { command: NativeCommand; args: Re
     throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown native action \`${command}\`; expected one of ${NATIVE_ACTIONS.join(', ')}`);
   }
   const payload: Record<string, string | number | boolean | undefined> = {};
-  for (const key of ['pid', 'windowId', 'index', 'x', 'y', 'humanIdleMs'] as const) {
-    const value = optNumber(args, key, key !== 'x' && key !== 'y');
+  for (const key of ['pid', 'windowId', 'index', 'x', 'y', 'dy', 'dx', 'timeoutMs', 'pollMs', 'humanIdleMs'] as const) {
+    const value = optNumber(args, key, key !== 'x' && key !== 'y' && key !== 'dy' && key !== 'dx');
     if (value !== undefined) payload[key] = value;
   }
-  for (const key of ['value', 'text', 'key'] as const) {
+  for (const key of ['value', 'text', 'key', 'unit', 'windowTitle'] as const) {
     const value = optString(args, key);
     if (value !== undefined) payload[key] = value;
   }
   const dryRun = optBoolean(args, 'dryRun');
   if (dryRun !== undefined) payload.dryRun = dryRun;
   payload.pid = reqNumber(args, 'pid', true);
-  payload.windowId = reqNumber(args, 'windowId', true);
+  if (command === 'wait') {
+    if (payload.text === undefined && payload.windowTitle === undefined) {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'wait requires `text` or `windowTitle`');
+    }
+  } else {
+    payload.windowId = reqNumber(args, 'windowId', true);
+  }
   return { command, args: payload };
 }
 
@@ -341,7 +380,14 @@ async function callTool(client: DaemonClient, name: string, rawArgs: unknown): P
         if (maxDepth !== undefined) input.maxDepth = maxDepth;
         if (maxNodes !== undefined) input.maxNodes = maxNodes;
         if (query !== undefined) input.query = query;
+        const noManualAx = optBoolean(args, 'noManualAx');
+        if (noManualAx !== undefined) input.noManualAx = noManualAx;
         return textResult(await client.nativeExec({ command: 'tree', args: input as unknown as Record<string, string | number | boolean | undefined> }));
+      }
+      case 'paradesk_probe_app': {
+        const app = reqString(args, 'app');
+        const pid = optNumber(args, 'pid', true);
+        return textResult(await client.probeApp({ app, ...(pid !== undefined ? { pid } : {}) }));
       }
       case 'paradesk_native_screenshot': {
         const input: NativeScreenshotInput = { windowId: reqNumber(args, 'windowId', true) };

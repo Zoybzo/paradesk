@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { ErrorCodes, ParadeskError, toParadeskError } from '../errors.js';
 import { DaemonClient, defaultCdpUrl, defaultSocketPath } from '../daemon/client.js';
-import { PARADESK_VERSION, type BrowserAction, type BrowserActionResult, type BrowserSessionInfo, type DaemonStatus, type NativeActionInput, type NativeCommand } from '../types.js';
+import { PARADESK_VERSION, type BrowserAction, type BrowserActionResult, type BrowserSessionInfo, type DaemonStatus, type NativeActionInput, type NativeCommand, type ProbeAppResult } from '../types.js';
 
 const USAGE = `paradesk — parallel desktop engine CLI (Chrome CDP + macOS native)
 
 GLOBAL
   paradesk status [--json]                         Daemon + engine + lock telemetry
+  paradesk probe-app --app <name|bundleId> [--pid <pid>] [--json]
+                                                   Read-only smart channel probe (CDP / native_ax / native_coords)
   paradesk health [--json]                         Liveness check
   paradesk daemon start|stop|status                Manage paradeskd (auto-started on demand)
   paradesk mcp                                     Run stdio MCP server
@@ -22,6 +24,8 @@ ENGINE A — Chrome/Electron CDP background tabs
   paradesk browser act <sessionId> snapshot
   paradesk browser act <sessionId> screenshot [--out <path>] [--format png|jpeg]
   paradesk browser act <sessionId> wait [--selector <css>] [--text <text>] [--expression <js>] [--timeout <ms>]
+  paradesk browser act <sessionId> upload-file --selector <css> (--file <path> | --files <p1,p2>)
+  paradesk browser act <sessionId> press-key --key <combo>
   paradesk browser heartbeat <sessionId> [--ttl <ms>]
   paradesk browser list [--json]
   paradesk browser close <sessionId>
@@ -29,17 +33,20 @@ ENGINE A — Chrome/Electron CDP background tabs
 ENGINE B — macOS native helper (paradesk-native)
   paradesk native permissions | apps | frontmost
   paradesk native windows [--app <bundleId|name>] [--pid <pid>] [--all-layers]
-  paradesk native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>]
+  paradesk native tree --pid <pid> [--window-id <id>] [--max-depth <n>] [--max-nodes <n>] [--query <text>] [--no-manual-ax]
   paradesk native screenshot --window-id <id> [--out <path>] [--format png|jpeg]
   paradesk native click --pid <pid> --window-id <id> (--index <n> | --x <x> --y <y>)
   paradesk native set-value --pid <pid> --window-id <id> --index <n> --value <text>
   paradesk native type --pid <pid> --window-id <id> --text <text>
+  paradesk native scroll --pid <pid> --window-id <id> --x <x> --y <y> --dy <int> [--dx <int>] [--unit pixel|line]
+  paradesk native press-key --pid <pid> --window-id <id> --key <combo>
+  paradesk native wait --pid <pid> [--window-id <id>] (--text <substr> | --window-title <substr>) [--timeout-ms <ms>] [--poll-ms <ms>]
   paradesk native atomic-paste --pid <pid> --window-id <id> --text <text> [--human-idle-ms <ms>] [--dry-run]
   paradesk native atomic-hotkey --pid <pid> --window-id <id> --key <combo> [--human-idle-ms <ms>] [--dry-run]
   Native commands go through the daemon so window locks / micro-slice locks and /status telemetry apply.
 `;
 
-const BOOLEAN_FLAGS = new Set(['json', 'dry-run', 'all-layers', 'help', 'version']);
+const BOOLEAN_FLAGS = new Set(['json', 'dry-run', 'all-layers', 'help', 'version', 'no-manual-ax']);
 
 interface ParsedArgv {
   positionals: string[];
@@ -170,9 +177,31 @@ function printResult(action: string, result: Record<string, unknown>): void {
       console.log(`wait satisfied after ${String(result.waitedMs ?? 0)}ms (${String(result.polls ?? 0)} polls)`);
       return;
     }
+    case 'upload-file': {
+      const files = Array.isArray(result.files) ? result.files : [];
+      console.log(`uploaded ${files.length} file(s) to ${String(result.selector ?? '')}: ${files.join(', ')}`);
+      return;
+    }
+    case 'press-key': {
+      console.log(`pressed ${String(result.key ?? '')} (key=${String(result.dispatchedKey ?? '')} code=${String(result.code ?? '')} modifiers=${String(result.modifiers ?? 0)})  ${String(result.durationMs ?? 0)}ms`);
+      return;
+    }
     default:
       printJson(result);
   }
+}
+
+function printProbe(p: ProbeAppResult): void {
+  console.log(`probe-app: ${p.app}  pids=[${p.pids.join(',')}]  windows=${p.windows.count}${p.windows.primaryWindowId ? ` primary=${p.windows.primaryWindowId}` : ''}`);
+  if (p.cdp.detected) {
+    console.log(`cdp: detected port=${p.cdp.port ?? '-'} url=${p.cdp.url ?? '-'} source=${p.cdp.source ?? '-'}`);
+  } else {
+    console.log('cdp: not detected');
+  }
+  const a = p.accessibility;
+  console.log(`accessibility: readable=${a.readable} nodes=${a.nodeCount} manualAxAttempted=${Boolean(a.manualAxAttempted)} manualAxImproved=${a.manualAxImproved} nodesBeforeManualAx=${a.nodesBeforeManualAx ?? 0}${a.actionableNodeCount !== undefined ? ` actionable=${a.actionableNodeCount}` : ''}`);
+  console.log(`recommendedChannel: ${p.recommendedChannel}`);
+  console.log(`reason: ${p.reason}`);
 }
 
 function printNative(command: string, data: unknown): void {
@@ -208,7 +237,7 @@ function printNative(command: string, data: unknown): void {
   if (command === 'tree') {
     const t = data as Record<string, any>;
     const nodes = (Array.isArray(t.nodes) ? t.nodes : []) as Array<Record<string, any>>;
-    console.log(`tree pid=${t.pid} window=${t.windowId ?? '-'} app=${t.appName ?? '-'} nodes=${nodes.length} visited=${t.visited} matched=${t.matched} truncated=${t.truncated} ${Number(t.durationMs ?? 0).toFixed(1)}ms`);
+    console.log(`tree pid=${t.pid} window=${t.windowId ?? '-'} app=${t.appName ?? '-'} nodes=${nodes.length} visited=${t.visited} matched=${t.matched} truncated=${t.truncated} manualAx=${Boolean(t.manualAxAttempted)} improved=${Boolean(t.manualAxImproved)} before=${t.nodesBeforeManualAx ?? 0} ${Number(t.durationMs ?? 0).toFixed(1)}ms`);
     for (const n of nodes) {
       const indent = '  '.repeat(Number(n.depth ?? 0));
       const title = n.title ? ` "${String(n.title).slice(0, 50)}"` : '';
@@ -224,6 +253,22 @@ function printNative(command: string, data: unknown): void {
     console.log(`screenshot window=${s.windowId} app=${s.appName ?? '-'} size=${s.width}x${s.height} format=${s.format} bytes=${s.bytes} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
     if (s.path) console.log(`path: ${s.path}`);
     console.log(`capturedInBackground=${s.capturedInBackground} frontmostChanged=${s.frontmostChanged}`);
+    return;
+  }
+  if (command === 'scroll') {
+    const s = data as Record<string, any>;
+    console.log(`scroll window=${s.windowId} dy=${s.dy} dx=${s.dx ?? 0} unit=${s.unit} at=(${s.x},${s.y}) post=${s.postPath} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
+    return;
+  }
+  if (command === 'press-key') {
+    const s = data as Record<string, any>;
+    console.log(`press-key window=${s.windowId} key=${s.key} post=${s.postPath} frontmostChanged=${s.frontmostChanged} ${Number(s.durationMs ?? 0).toFixed(1)}ms`);
+    return;
+  }
+  if (command === 'wait') {
+    const s = data as Record<string, any>;
+    const match = (s.match ?? {}) as Record<string, any>;
+    console.log(`wait matched after ${s.elapsedMs}ms (${s.polls} polls) kind=${match.kind ?? '-'}${match.title ? ` title="${String(match.title).slice(0, 60)}"` : ''}${match.value ? ` value="${String(match.value).slice(0, 60)}"` : ''}`);
     return;
   }
   printJson(data);
@@ -335,6 +380,18 @@ async function main(argv: string[]): Promise<number> {
     throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown daemon subcommand \`${sub ?? ''}\`; use start|stop|status`);
   }
 
+  if (command === 'probe-app') {
+    const app = flagString(flags, 'app');
+    const pid = flagNumber(flags, 'pid', { integer: true });
+    if (!app && pid === undefined) {
+      throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'Usage: paradesk probe-app --app <name|bundleId> [--pid <pid>]');
+    }
+    const result: ProbeAppResult = await client.probeApp({ ...(app ? { app } : {}), ...(pid !== undefined ? { pid } : {}) });
+    if (json) printJson(result);
+    else printProbe(result);
+    return 0;
+  }
+
   if (command === 'browser') {
     return await handleBrowser(positionals.slice(1), flags, json, client);
   }
@@ -429,8 +486,36 @@ async function handleBrowser(
         action = { action: 'wait', ...(selector ? { selector } : {}), ...(text !== undefined ? { text } : {}), ...(expression ? { expression } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) };
         break;
       }
+      case 'upload-file': {
+        const selector = flagString(flags, 'selector');
+        if (!selector) throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file requires --selector <css>');
+        const files: string[] = [];
+        const filesFlag = flagString(flags, 'files');
+        const fileFlag = flagString(flags, 'file');
+        if (fileFlag) files.push(fileFlag);
+        if (filesFlag) {
+          for (const part of filesFlag.split(',')) {
+            const trimmed = part.trim();
+            if (trimmed) files.push(trimmed);
+          }
+        }
+        for (const extra of rest.slice(3)) {
+          if (extra.trim()) files.push(extra.trim());
+        }
+        if (files.length === 0) {
+          throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'upload-file requires --file <path> or --files <p1,p2>');
+        }
+        action = { action: 'upload-file', selector, files };
+        break;
+      }
+      case 'press-key': {
+        const key = flagString(flags, 'key') ?? rest[3];
+        if (!key) throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'press-key requires --key <combo>');
+        action = { action: 'press-key', key };
+        break;
+      }
       default:
-        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown browser action \`${actionName}\`; use navigate|click|type|eval|snapshot|screenshot|wait`);
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown browser action \`${actionName}\`; use navigate|click|type|eval|snapshot|screenshot|wait|upload-file|press-key`);
     }
     const result = await client.browserAction(sessionId, action);
     if (json) printJson(result);
@@ -464,7 +549,7 @@ async function handleBrowser(
   throw new ParadeskError(ErrorCodes.INVALID_REQUEST, `Unknown browser subcommand \`${sub ?? ''}\`; use open|act|list|heartbeat|close`);
 }
 
-const NATIVE_HELP = 'permissions | apps | frontmost | windows | tree | screenshot | click | set-value | type | atomic-paste | atomic-hotkey';
+const NATIVE_HELP = 'permissions | apps | frontmost | windows | tree | screenshot | click | set-value | type | scroll | press-key | wait | atomic-paste | atomic-hotkey';
 
 async function handleNative(
   rest: string[],
@@ -498,6 +583,7 @@ async function handleNative(
       if (maxDepth !== undefined) args.maxDepth = maxDepth;
       if (maxNodes !== undefined) args.maxNodes = maxNodes;
       if (query !== undefined) args.query = query;
+      if (flagBool(flags, 'no-manual-ax')) args.noManualAx = true;
       break;
     }
     case 'screenshot': {
@@ -532,6 +618,41 @@ async function handleNative(
       args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
       args.windowId = flagNumber(flags, 'window-id', { required: true, integer: true });
       args.text = requiredFlagString(flags, 'text');
+      break;
+    }
+    case 'scroll': {
+      args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
+      args.windowId = flagNumber(flags, 'window-id', { required: true, integer: true });
+      args.x = flagNumber(flags, 'x', { required: true });
+      args.y = flagNumber(flags, 'y', { required: true });
+      args.dy = flagNumber(flags, 'dy', { required: true, integer: true });
+      const dx = flagNumber(flags, 'dx', { integer: true });
+      const unit = flagString(flags, 'unit');
+      if (dx !== undefined) args.dx = dx;
+      if (unit !== undefined) args.unit = unit;
+      break;
+    }
+    case 'press-key': {
+      args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
+      args.windowId = flagNumber(flags, 'window-id', { required: true, integer: true });
+      args.key = requiredFlagString(flags, 'key');
+      break;
+    }
+    case 'wait': {
+      args.pid = flagNumber(flags, 'pid', { required: true, integer: true });
+      const windowId = flagNumber(flags, 'window-id', { integer: true });
+      const text = flagString(flags, 'text');
+      const windowTitle = flagString(flags, 'window-title');
+      const timeoutMs = flagNumber(flags, 'timeout-ms', { integer: true });
+      const pollMs = flagNumber(flags, 'poll-ms', { integer: true });
+      if (windowId !== undefined) args.windowId = windowId;
+      if (text !== undefined) args.text = text;
+      if (windowTitle !== undefined) args.windowTitle = windowTitle;
+      if (timeoutMs !== undefined) args.timeoutMs = timeoutMs;
+      if (pollMs !== undefined) args.pollMs = pollMs;
+      if (text === undefined && windowTitle === undefined) {
+        throw new ParadeskError(ErrorCodes.INVALID_REQUEST, 'native wait requires --text <substr> or --window-title <substr>');
+      }
       break;
     }
     case 'atomic-paste': {
