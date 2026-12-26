@@ -1,0 +1,33 @@
+{
+  "name": "paradesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Parallel desktop execution engine for multi-agent workflows on macOS: Chrome CDP multi-tab + native window/AX/micro-timeslice engine.",
+  "type": "module",
+  "license": "MITNC-1.0",
+  "bin": {
+    "paradesk": "./dist/cli/index.js",
+    "paradeskd": "./dist/daemon/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:native": "swift build -c release --package-path native/ParadeskNative && mkdir -p dist/bin && cp native/ParadeskNative/.build/release/paradesk-native dist/bin/paradesk-native",
+    "build:all": "npm run build && npm run build:native",
+    "test": "vitest run",
+    "verify:chrome": "tsx scripts/verify-chrome-parallel.ts",
+    "verify:cross-app": "tsx scripts/verify-cross-app.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
