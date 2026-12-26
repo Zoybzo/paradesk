@@ -283,6 +283,21 @@ paradesk mcp
 | `paradesk_native_screenshot` | `{ windowId, out?, format?, quality? }` | ScreenCaptureKit 后台截窗 |
 | `paradesk_native_action` | `{ command, pid, windowId?, index?, x?, y?, value?, text?, key?, dx?, dy?, unit?, windowTitle?, timeoutMs?, pollMs?, humanIdleMs?, delivery?, settleMs?, sliceMs?, dryRun? }` | `click / set-value / type / scroll / press-key / wait / atomic-paste / atomic-hotkey`（`wait` 可省略 `windowId`；`delivery=background|focus-without-raise|micro-slice`，atomic 默认 `settleMs=1000`、`sliceMs=1500`） |
 
+## Agent Skill 接入
+
+仓库内置面向多 Agent 的可移植 Skill：[`skills/paradesk/SKILL.md`](./skills/paradesk/SKILL.md)（含通道选择决策表、常用并发工作流与 [`references/cli-and-mcp.md`](./skills/paradesk/references/cli-and-mcp.md) 速查）。
+
+安装到本机共享技能目录（Antigravity / Pi / Orca / Codex 等均可读取）：
+
+```sh
+# 1. 构建并全局链接 CLI
+npm install && npm run build:all && npm link
+
+# 2. 软链 Skill 到 ~/.agents/skills/
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/paradesk" ~/.agents/skills/paradesk
+```
+
 ## 安全边界
 
 - **Chrome**：只关闭/操作自己 `Target.createTarget` 创建的 `targetId`；启动、退出、TTL、异常路径均自动清理；绝不读取/修改用户既有 Tab 的内容（测试只读 `/json/list` 核对 Tab 数量与 ID）。
