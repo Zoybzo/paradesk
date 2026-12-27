@@ -22,6 +22,7 @@
     <a href="#real-world-app-compatibility">Compatibility</a> ·
     <a href="#cli--mcp">CLI &amp; MCP</a> ·
     <a href="#agent-skill">Agent Skill</a> ·
+    <a href="https://zoybzo.github.io/paradesk/">Website</a> ·
     <a href="./README.zh-CN.md">简体中文</a>
   </p>
 </div>

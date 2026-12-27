@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title id="page-title">Paradesk — Run agents in parallel on one Mac</title>
+  <meta name="description" id="meta-description" content="Run agents in parallel on one Mac with no focus fights. Background Chrome CDP tabs, native macOS AX + ScreenCaptureKit, a 1.82 ms persistent Swift 6 helper, and guarded micro-slice delivery — verified 2.95× faster with 0 focus changes.">
+  <meta name="theme-color" content="#090d12">
+  <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://zoybzo.github.io/paradesk/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Crect x='11' y='14' width='42' height='8' rx='4' fill='%23ff5c00'/%3E%3Crect x='11' y='28' width='30' height='8' rx='4' fill='%2338bdf8'/%3E%3Crect x='11' y='42' width='38' height='8' rx='4' fill='%232b3a4c'/%3E%3C/svg%3E">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Paradesk">
+  <meta property="og:url" content="https://zoybzo.github.io/paradesk/">
+  <meta property="og:title" id="og-title" content="Paradesk — Run agents in parallel on one Mac">
+  <meta property="og:description" id="og-description" content="Run agents in parallel on one Mac with no focus fights. Background Chrome CDP tabs, native macOS AX + ScreenCaptureKit, a 1.82 ms persistent Swift 6 helper, and guarded micro-slice delivery — verified 2.95× faster with 0 focus changes.">
+  <meta property="og:image" content="https://zoybzo.github.io/paradesk/assets/hero-banner.svg">
+  <meta property="og:image:alt" content="Paradesk — parallel desktop execution engine for multi-agent workflows on macOS">
+  <meta property="og:locale" id="og-locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" id="twitter-title" content="Paradesk — Run agents in parallel on one Mac">
+  <meta name="twitter:description" id="twitter-description" content="Run agents in parallel on one Mac with no focus fights. Background Chrome CDP tabs, native macOS AX + ScreenCaptureKit, a 1.82 ms persistent Swift 6 helper, and guarded micro-slice delivery — verified 2.95× faster with 0 focus changes.">
+  <meta name="twitter:image" content="https://zoybzo.github.io/paradesk/assets/hero-banner.svg">
+
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./main.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container nav">
+      <a class="brand" href="#top" aria-label="Paradesk home" data-i18n-aria="nav.home">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#0f151d" stroke="#2b3a4c"/>
+          <rect x="11" y="14" width="42" height="8" rx="4" fill="#ff5c00"/>
+          <rect x="11" y="28" width="30" height="8" rx="4" fill="#38bdf8"/>
+          <rect x="11" y="42" width="38" height="8" rx="4" fill="#2b3a4c"/>
+        </svg>
+        <span>PARADESK<span class="brand-dot">.</span></span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary navigation" data-i18n-aria="nav.aria">
+        <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="#router" data-i18n="nav.router">Router</a>
+        <a href="#compatibility" data-i18n="nav.compatibility">Compatibility</a>
+        <a href="#lessons" data-i18n="nav.lessons">Lessons</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">Quick Start</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn" type="button" data-lang="en" aria-pressed="true">EN</button>
+          <span class="lang-sep" aria-hidden="true">/</span>
+          <button class="lang-btn" type="button" data-lang="zh" aria-pressed="false">中文</button>
+        </div>
+        <a class="github-btn" href="https://github.com/Zoybzo/paradesk" target="_blank" rel="noopener noreferrer" aria-label="Paradesk on GitHub" data-i18n-aria="nav.githubAria">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.38.07.52-.16.52-.37v-1.3c-2.1.46-2.54-1-2.54-1-.34-.87-.84-1.1-.84-1.1-.68-.47.06-.46.06-.46.76.05 1.16.78 1.16.78.67 1.15 1.77.82 2.2.63.07-.49.26-.82.48-1.01-1.68-.19-3.44-.84-3.44-3.74 0-.83.3-1.5.78-2.03-.08-.19-.34-.96.07-2 0 0 .63-.2 2.07.78a7.2 7.2 0 0 1 3.77 0c1.44-.98 2.07-.78 2.07-.78.41 1.04.15 1.81.07 2 .49.53.78 1.2.78 2.03 0 2.9-1.77 3.55-3.45 3.74.27.23.51.69.51 1.4v2.07c0 .2.14.44.52.37A7.5 7.5 0 0 0 8 .5Z"/></svg>
+          <span class="github-label" data-i18n="nav.github">GitHub</span>
+        </a>
+        <button class="nav-toggle" type="button" id="nav-toggle" aria-controls="nav-links" aria-expanded="false" aria-label="Toggle navigation menu" data-i18n-aria="nav.menu">
+          <svg class="icon-menu" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <svg class="icon-close" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============================== HERO ============================== -->
+    <section class="hero" id="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="hero-badge">
+            <span class="dot" aria-hidden="true"></span>
+            <span data-i18n="hero.badge">v0.2 · macOS 14+ · MITNC-1.0</span>
+          </span>
+          <h1 class="hero-title">
+            <span data-i18n-html="hero.titleA">Run agents in parallel on one Mac.</span><br>
+            <span class="accent" data-i18n="hero.titleB">No focus fights.</span>
+          </h1>
+          <p class="hero-subtitle" data-i18n-html="hero.subtitle">Paradesk gives every worker an isolated session over one local daemon: truly parallel Chrome tabs over CDP, background AX + ScreenCaptureKit for native macOS apps, and honest micro-slice delivery only where background input is impossible.</p>
+          <div class="hero-actions hero-ctas">
+            <a class="btn btn-primary" href="#quickstart">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M8.5 12H13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span data-i18n="hero.cta.quickstart">Quick Start</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/Zoybzo/paradesk" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.38.07.52-.16.52-.37v-1.3c-2.1.46-2.54-1-2.54-1-.34-.87-.84-1.1-.84-1.1-.68-.47.06-.46.06-.46.76.05 1.16.78 1.16.78.67 1.15 1.77.82 2.2.63.07-.49.26-.82.48-1.01-1.68-.19-3.44-.84-3.44-3.74 0-.83.3-1.5.78-2.03-.08-.19-.34-.96.07-2 0 0 .63-.2 2.07.78a7.2 7.2 0 0 1 3.77 0c1.44-.98 2.07-.78 2.07-.78.41 1.04.15 1.81.07 2 .49.53.78 1.2.78 2.03 0 2.9-1.77 3.55-3.45 3.74.27.23.51.69.51 1.4v2.07c0 .2.14.44.52.37A7.5 7.5 0 0 0 8 .5Z"/></svg>
+              <span data-i18n="hero.cta.github">View on GitHub</span>
+            </a>
+          </div>
+          <div class="hero-meta">
+            <span data-i18n="hero.meta">Measured on macOS 26.6.2 arm64 · Swift 6.3.3 · Node v23.10.0 · Chrome 159</span>
+          </div>
+        </div>
+
+        <div class="hero-panel" role="group" aria-label="Concurrent execution lanes" data-i18n-aria="hero.panelAria">
+          <div class="panel-head">
+            <span class="panel-live"><span class="live-dot" aria-hidden="true"></span><span data-i18n="panel.live">LIVE CONCURRENCY</span></span>
+            <span class="panel-count" data-i18n="panel.count">3 CDP TABS · 2.95×</span>
+          </div>
+          <div class="panel-lanes">
+            <div class="lane-block">
+              <div class="lane-row">
+                <span class="lane-name" data-i18n="panel.lane1">CHROME CDP · TAB 1</span>
+                <span class="lane-meta" data-i18n="panel.lane1meta">BG · T+0 ms</span>
+              </div>
+              <div class="lane-track"><div class="lane-bar" style="--w-start: 22%; --w-end: 86%; --dur: 2.3s; --delay: 0s"></div></div>
+            </div>
+            <div class="lane-block">
+              <div class="lane-row">
+                <span class="lane-name" data-i18n="panel.lane2">CHROME CDP · TAB 2</span>
+                <span class="lane-meta" data-i18n="panel.lane2meta">BG · DOM/UPLOAD</span>
+              </div>
+              <div class="lane-track"><div class="lane-bar" style="--w-start: 18%; --w-end: 80%; --dur: 2.6s; --delay: 0.25s"></div></div>
+            </div>
+            <div class="lane-block">
+              <div class="lane-row">
+                <span class="lane-name" data-i18n="panel.lane3">CHROME CDP · TAB 3</span>
+                <span class="lane-meta" data-i18n="panel.lane3meta">BG · SCREENSHOT</span>
+              </div>
+              <div class="lane-track"><div class="lane-bar" style="--w-start: 24%; --w-end: 90%; --dur: 2.1s; --delay: 0.5s"></div></div>
+            </div>
+
+            <div class="lane-block">
+              <div class="lane-row">
+                <span class="lane-name" data-i18n="panel.lane4">SWIFT 6 · SERVE</span>
+                <span class="lane-meta orange" data-i18n="panel.lane4meta">~1.82 ms / RPC</span>
+              </div>
+              <div class="heartbeat-track" aria-hidden="true">
+                <i style="--h:4px;--d:0s"></i>
+                <i style="--h:6px;--d:0.02s"></i>
+                <i style="--h:5px;--d:0.04s"></i>
+                <i style="--h:9px;--d:0.06s"></i>
+                <i style="--h:14px;--d:0.08s"></i>
+                <i style="--h:8px;--d:0.1s"></i>
+                <i style="--h:5px;--d:0.12s"></i>
+                <i style="--h:4px;--d:0.14s"></i>
+                <i style="--h:7px;--d:0.16s"></i>
+                <i style="--h:12px;--d:0.18s"></i>
+                <i style="--h:16px;--d:0.2s"></i>
+                <i style="--h:9px;--d:0.22s"></i>
+                <i style="--h:5px;--d:0.24s"></i>
+                <i style="--h:4px;--d:0.26s"></i>
+                <i style="--h:6px;--d:0.28s"></i>
+                <i style="--h:10px;--d:0.3s"></i>
+                <i style="--h:15px;--d:0.32s"></i>
+                <i style="--h:7px;--d:0.34s"></i>
+                <i style="--h:5px;--d:0.36s"></i>
+                <i style="--h:4px;--d:0.38s"></i>
+                <i style="--h:8px;--d:0.4s"></i>
+                <i style="--h:11px;--d:0.42s"></i>
+                <i style="--h:6px;--d:0.44s"></i>
+                <i style="--h:4px;--d:0.46s"></i>
+              </div>
+            </div>
+
+            <div class="lane-block">
+              <div class="lane-row">
+                <span class="lane-name" data-i18n="panel.lane5">MICRO-SLICE · GUARDED</span>
+                <span class="lane-meta orange" data-i18n="panel.lane5meta">~0.77 s slice</span>
+              </div>
+              <div class="slice-track" aria-hidden="true">
+                <div class="slice-guard"></div>
+                <div class="slice-bar"></div>
+              </div>
+            </div>
+          </div>
+          <div class="panel-foot">
+            <span class="ok-dot" aria-hidden="true"></span>
+            <span data-i18n="panel.footer">BG MODES: 0 FOCUS CHANGES · CLIPBOARD RESTORED</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== METRICS ============================== -->
+    <section class="section-tight" id="metrics" aria-labelledby="metrics-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow blue" data-i18n="metrics.eyebrow">MEASURED, NOT ESTIMATED</p>
+          <h2 id="metrics-title" data-i18n="metrics.title">Real speedups on a real desktop.</h2>
+          <p class="section-lead" data-i18n="metrics.lead">Every number below comes from repeated runs of the verification scripts in this repository on the same unlocked Mac. No synthetic timings, no estimated claims.</p>
+        </div>
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-value blue">2.95×</div>
+            <div class="metric-label" data-i18n="metrics.chrome.label">Chrome 3-Tab</div>
+            <div class="metric-sub" data-i18n="metrics.chrome.sub">1303.9 ms wall vs 3844.2 ms serial · 31 samples / 0 changes</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value blue">2.67×</div>
+            <div class="metric-label" data-i18n="metrics.cross.label">Cross-App</div>
+            <div class="metric-sub" data-i18n="metrics.cross.sub">791.1 ms wall vs 1693.8 ms serial · 22 samples / 0 changes</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value blue">2.43×</div>
+            <div class="metric-label" data-i18n="metrics.e2e.label">Interactive E2E</div>
+            <div class="metric-sub" data-i18n="metrics.e2e.sub">829.29 ms wall vs 2016.05 ms serial · 115 samples / 0 changes</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value orange">1.82 ms</div>
+            <div class="metric-label" data-i18n="metrics.rpc.label">Persistent helper RPC</div>
+            <div class="metric-sub" data-i18n="metrics.rpc.sub">38.11× faster than 69.36 ms oneshot spawn · 5 samples each</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value green">0</div>
+            <div class="metric-label" data-i18n="metrics.focus.label">Focus changes in background modes</div>
+            <div class="metric-sub" data-i18n="metrics.focus.sub">Chrome · Gemini.app · Finder stayed behind the foreground window</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== CHANNEL ROUTER ============================== -->
+    <section class="section section-rule" id="router" aria-labelledby="router-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="router.eyebrow">INTERACTIVE CHANNEL ROUTER</p>
+          <h2 id="router-title" data-i18n="router.title">Pick the target. See the exact route.</h2>
+          <p class="section-lead" data-i18n="router.lead">Paradesk never pretends every app can run in the background. Choose a target to see the recommended engine, delivery mode, focus behavior, measured evidence, and copy-ready CLI.</p>
+        </div>
+
+        <div class="router">
+          <div class="router-tabs" role="tablist" aria-label="Channel targets">
+            <button class="router-tab active" type="button" role="tab" id="tab-chrome" aria-controls="channel-panel" aria-selected="true" data-channel="chrome">
+              <span class="tab-dot blue" aria-hidden="true"></span><span data-i18n="router.tab.chrome">Chrome Web</span>
+            </button>
+            <button class="router-tab" type="button" role="tab" id="tab-gemini" aria-controls="channel-panel" aria-selected="false" tabindex="-1" data-channel="gemini">
+              <span class="tab-dot blue" aria-hidden="true"></span><span data-i18n="router.tab.gemini">Gemini.app</span>
+            </button>
+            <button class="router-tab" type="button" role="tab" id="tab-finder" aria-controls="channel-panel" aria-selected="false" tabindex="-1" data-channel="finder">
+              <span class="tab-dot green" aria-hidden="true"></span><span data-i18n="router.tab.finder">Finder</span>
+            </button>
+            <button class="router-tab" type="button" role="tab" id="tab-netdisk" aria-controls="channel-panel" aria-selected="false" tabindex="-1" data-channel="netdisk">
+              <span class="tab-dot orange" aria-hidden="true"></span><span data-i18n="router.tab.netdisk">BaiduNetdisk &amp; Quark</span>
+            </button>
+            <button class="router-tab" type="button" role="tab" id="tab-paste" aria-controls="channel-panel" aria-selected="false" tabindex="-1" data-channel="paste">
+              <span class="tab-dot orange" aria-hidden="true"></span><span data-i18n="router.tab.paste">Real Paste</span>
+            </button>
+          </div>
+
+          <div class="router-panel" id="channel-panel" role="tabpanel" aria-labelledby="tab-chrome">
+            <div class="router-head">
+              <div class="router-target">
+                <span class="router-kicker" data-i18n="router.kicker">CHANNEL ROUTE</span>
+                <h3 id="channel-name">Chrome Web</h3>
+                <p id="channel-summary">Owned background tabs over the DevTools Protocol. The highest-concurrency route for logged-in web apps, including web Gemini and web netdisk clients.</p>
+              </div>
+              <div class="router-badges">
+                <span class="badge badge-blue" id="channel-engine">Engine A · CDP</span>
+                <span class="badge badge-green" id="channel-delivery">background</span>
+                <span class="badge badge-green" id="channel-focus">0 focus changes</span>
+              </div>
+            </div>
+
+            <div class="router-body">
+              <div class="router-evidence">
+                <h4 data-i18n="router.evidenceTitle">MEASURED EVIDENCE</h4>
+                <ul class="evidence-list" id="channel-evidence">
+                  <li><strong>2.95×</strong> — 3 owned background tabs finished in 1303.9 ms wall vs 3844.2 ms serial; 31 focus samples, 0 changes.</li>
+                  <li><strong>Background DOM input</strong> — upload-file uses DOM.setFileInputFiles with no file dialog; press-key dispatches Input.dispatchKeyEvent.</li>
+                  <li><strong>Zero focus theft</strong> — original tab count and IDs stayed unchanged (2 before, 2 after); all 3 owned tabs closed.</li>
+                </ul>
+                <p class="router-note" id="channel-note">Prefer the web version over closed desktop clients whenever an equivalent exists.</p>
+              </div>
+              <div class="router-cli">
+                <div class="code-card">
+                  <div class="code-head">
+                    <span class="code-title" data-i18n="router.cliTitle">COPY-READY CLI</span>
+                    <button class="copy-btn" type="button" data-copy="#channel-code" aria-label="Copy code">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                      <span data-copy-label>Copy</span>
+                    </button>
+                  </div>
+                  <pre tabindex="0"><code id="channel-code">paradesk browser open \
+  https://example.com --worker worker-a \
+  --ttl 300000
+paradesk browser act &lt;sessionId&gt; type \
+  --selector '#input' --text 'hello'
+paradesk browser act &lt;sessionId&gt; \
+  upload-file --selector '#uploader' \
+  --file /abs/path/file.txt
+paradesk browser act &lt;sessionId&gt; \
+  press-key --key cmd+a
+paradesk browser close &lt;sessionId&gt;</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="router-foot">
+              <span class="label" data-i18n="router.probeLabel">PROBE FIRST</span>
+              <code id="channel-probe">paradesk probe-app --app "Google Chrome" --json</code>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== WHY PARADESK ============================== -->
+    <section class="section section-rule" id="why" aria-labelledby="why-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow blue" data-i18n="why.eyebrow">WHY PARADESK</p>
+          <h2 id="why-title" data-i18n="why.title">Shared desktop. Parallel channels. No duplicate VMs.</h2>
+          <p class="section-lead" data-i18n="why.lead">Most computer-use agents assume one active desktop: one foreground window, one pointer, one clipboard. VMs solve isolation by duplicating the machine — and every login with it. Paradesk keeps the real desktop and uses channels that do not require foreground ownership whenever the target supports them.</p>
+        </div>
+
+        <div class="table-wrap" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="why.h.capability">Capability</th>
+                <th data-i18n="why.h.cua">Traditional single-focus CUA</th>
+                <th data-i18n="why.h.vm">macOS VMs (Tart / Lume)</th>
+                <th class="col-paradesk" data-i18n="why.h.p">Paradesk</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="table-capability" data-i18n="why.r1.cap">Same-app browser concurrency</td>
+                <td data-i18n-html="why.r1.cua"><span class="mark">❌</span> Serialized on one foreground window</td>
+                <td data-i18n-html="why.r1.vm"><span class="mark">✅</span> Separate VM, separate Chrome</td>
+                <td class="col-paradesk" data-i18n-html="why.r1.p"><span class="mark">✅</span> <strong>Parallel background CDP tabs in host Chrome</strong> — 3 tabs, 2.95×</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r2.cap">Native background reads</td>
+                <td data-i18n-html="why.r2.cua"><span class="mark">⚠️</span> Often needs foreground or visible window</td>
+                <td data-i18n-html="why.r2.vm"><span class="mark">✅</span> Inside each VM</td>
+                <td class="col-paradesk" data-i18n-html="why.r2.p"><span class="mark">✅</span> AX tree + ScreenCaptureKit on occluded windows, no activation</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r3.cap">Native background writes</td>
+                <td data-i18n-html="why.r3.cua"><span class="mark">❌</span> Drives the foreground window</td>
+                <td data-i18n-html="why.r3.vm"><span class="mark">✅</span> Inside each VM</td>
+                <td class="col-paradesk" data-i18n-html="why.r3.p"><span class="mark">⚠️</span> Real background AX on Electron (Gemini.app); ~0.8–1.1 s micro-slice on closed shells</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r4.cap">Existing logins</td>
+                <td data-i18n-html="why.r4.cua"><span class="mark">✅</span> Host session</td>
+                <td data-i18n-html="why.r4.vm"><span class="mark">❌</span> Fresh login per VM</td>
+                <td class="col-paradesk" data-i18n-html="why.r4.p"><span class="mark">✅</span> Host session: existing cookies, apps, and accounts</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r5.cap">Focus stealing</td>
+                <td data-i18n-html="why.r5.cua"><span class="mark">❌</span> Owns the foreground</td>
+                <td data-i18n-html="why.r5.vm"><span class="mark">✅</span> None on the host</td>
+                <td class="col-paradesk" data-i18n-html="why.r5.p"><span class="mark">✅</span> <strong>0 focus changes in all background runs</strong>; micro-slice briefly activates, then restores</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r6.cap">Host RAM &amp; disk</td>
+                <td data-i18n-html="why.r6.cua"><span class="mark">✅</span> Low</td>
+                <td data-i18n-html="why.r6.vm"><span class="mark">❌</span> High — a full OS image per VM</td>
+                <td class="col-paradesk" data-i18n-html="why.r6.p"><span class="mark">✅</span> Low — one daemon + one persistent Swift helper</td>
+              </tr>
+              <tr>
+                <td class="table-capability" data-i18n="why.r7.cap">Apple 2-VM cap</td>
+                <td data-i18n-html="why.r7.cua"><span class="mark">—</span> Not applicable</td>
+                <td data-i18n-html="why.r7.vm"><span class="mark">❌</span> Capped at 2 concurrent macOS VMs</td>
+                <td class="col-paradesk" data-i18n-html="why.r7.p"><span class="mark">✅</span> No VM cap; writes serialize only per pid:windowId</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-hint" data-i18n="table.scrollHint">Scroll horizontally to see the full table →</p>
+      </div>
+    </section>
+
+    <!-- ============================== BENCHMARKS ============================== -->
+    <section class="section section-rule" id="benchmarks" aria-labelledby="bench-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="bench.eyebrow">VERIFIED BENCHMARKS</p>
+          <h2 id="bench-title" data-i18n="bench.title">Measured speedups, not synthetic numbers.</h2>
+          <p class="section-lead" data-i18n="bench.lead">Every figure is copied from a repeated run of the scripts in this repository. The same machine, the same Chrome profile, the same unlocked desktop.</p>
+        </div>
+
+        <figure class="bench-figure">
+          <img src="./assets/benchmark.svg" width="1200" height="456" alt="Paradesk verified benchmarks: Chrome 3-Tab 2.95×, Cross-App 2.67×, Interactive E2E 2.43×, persistent helper RPC 38.11× faster than oneshot spawn." data-i18n-alt="bench.imgAlt">
+        </figure>
+
+        <p class="bench-note" data-i18n="bench.note">Measured on an unlocked desktop: macOS 26.6.2 (arm64) · Swift 6.3.3 · Node v23.10.0 · Chrome 159.0.8154.110. Every figure is copied from a repeated run of scripts/ in this repository.</p>
+
+        <div class="table-wrap" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="bench.h.scenario">Scenario</th>
+                <th class="num" data-i18n="bench.h.parallel">Parallel run</th>
+                <th class="num" data-i18n="bench.h.serial">Serial baseline</th>
+                <th class="num" data-i18n="bench.h.speedup">Speedup</th>
+                <th class="center" data-i18n="bench.h.focus">Focus samples / changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n-html="bench.r1.scenario"><strong>Chrome 3-Tab</strong> <code>verify:chrome</code></td>
+                <td class="num" data-i18n-html="bench.r1.parallel"><strong>1303.9 ms</strong> wall</td>
+                <td class="num" data-i18n="bench.r1.serial">3844.2 ms</td>
+                <td class="num" data-i18n-html="bench.r1.speedup"><strong class="speed">2.95×</strong></td>
+                <td class="center" data-i18n-html="bench.r1.focus">31 / <strong>0</strong></td>
+              </tr>
+              <tr>
+                <td data-i18n-html="bench.r2.scenario"><strong>Cross-App</strong> <code>verify:cross-app</code></td>
+                <td class="num" data-i18n-html="bench.r2.parallel"><strong>791.1 ms</strong> wall</td>
+                <td class="num" data-i18n="bench.r2.serial">1693.8 ms</td>
+                <td class="num" data-i18n-html="bench.r2.speedup"><strong class="speed">2.67×</strong></td>
+                <td class="center" data-i18n-html="bench.r2.focus">22 / <strong>0</strong></td>
+              </tr>
+              <tr>
+                <td data-i18n-html="bench.r3.scenario"><strong>Interactive E2E</strong> <code>verify:e2e-interactive</code></td>
+                <td class="num" data-i18n-html="bench.r3.parallel"><strong>829.29 ms</strong> wall</td>
+                <td class="num" data-i18n="bench.r3.serial">2016.05 ms</td>
+                <td class="num" data-i18n-html="bench.r3.speedup"><strong class="speed">2.43×</strong></td>
+                <td class="center" data-i18n-html="bench.r3.focus">115 / <strong>0</strong></td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r4.scenario">Persistent helper RPC vs oneshot spawn</td>
+                <td class="num" data-i18n-html="bench.r4.parallel"><strong>1.82 ms</strong> median</td>
+                <td class="num" data-i18n="bench.r4.serial">69.36 ms median</td>
+                <td class="num" data-i18n-html="bench.r4.speedup"><strong class="speed">38.11×</strong></td>
+                <td class="center" data-i18n="bench.r4.focus">— (5 samples each)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-hint" data-i18n="table.scrollHint">Scroll horizontally to see the full table →</p>
+
+        <p class="bench-footnote" data-i18n-html="bench.footnote">Verification artifacts land in the gitignored <code>.paradesk-test-artifacts/</code> directory. If the display sleeps or the screen is locked, capture fails with <code>SCStreamError -3811</code> and the cross-app script reports <code>PARTIAL PASS</code> + <code>screen_locked</code> instead of pretending success.</p>
+      </div>
+    </section>
+
+    <!-- ============================== COMPATIBILITY ============================== -->
+    <section class="section section-rule" id="compatibility" aria-labelledby="compat-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow blue" data-i18n="compat.eyebrow">REAL-WORLD COMPATIBILITY</p>
+          <h2 id="compat-title" data-i18n="compat.title">Honest per-app matrix, verified on real windows.</h2>
+          <p class="section-lead" data-i18n="compat.lead">Every row was exercised on the reference machine with harmless, reversible actions. Paradesk is not a sandbox and does not make every app background-controllable — where a channel does not work, this matrix says so.</p>
+        </div>
+
+        <div class="table-wrap compat-table" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="compat.h.app">App</th>
+                <th data-i18n="compat.h.channel">Channel</th>
+                <th class="center" data-i18n="compat.h.bgRead">Background read</th>
+                <th class="center" data-i18n="compat.h.bgWrite">Background write</th>
+                <th class="center" data-i18n="compat.h.slice">Micro-slice write</th>
+                <th data-i18n="compat.h.evidence">Evidence &amp; caveats</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="compat-app" data-i18n-html="compat.r1.app">Chrome <small>159.0.8154.110</small></td>
+                <td data-i18n="compat.r1.channel">Engine A · CDP</td>
+                <td class="center" data-i18n-html="compat.r1.bgRead"><span class="mark">✅</span></td>
+                <td class="center" data-i18n-html="compat.r1.bgWrite"><span class="mark">✅</span></td>
+                <td class="center" data-i18n="compat.r1.slice">—</td>
+                <td data-i18n-html="compat.r1.evidence"><strong>2.95×</strong>; 3 owned background tabs, 31 focus samples / 0 changes; background upload-file via DOM.setFileInputFiles (no file dialog); press-key via Input.dispatchKeyEvent.</td>
+              </tr>
+              <tr>
+                <td class="compat-app" data-i18n-html="compat.r2.app">Gemini.app <small>com.google.GeminiMacOS · Electron</small></td>
+                <td data-i18n="compat.r2.channel">Engine B · native_ax</td>
+                <td class="center" data-i18n-html="compat.r2.bgRead"><span class="mark">✅</span></td>
+                <td class="center" data-i18n-html="compat.r2.bgWrite"><span class="mark">✅</span></td>
+                <td class="center" data-i18n-html="compat.r2.slice"><span class="mark">✅</span></td>
+                <td data-i18n-html="compat.r2.evidence">AXWindow tree readable (181 nodes in probe). Background set-value: <strong>0.215%</strong> pixel diff; background type: <strong>0.118%</strong>; AXPress new chat: <strong>64.752%</strong> — frontmost unchanged. Background Cmd+V is swallowed (<strong>0%</strong> diff, clipboard restored ~141 ms). Micro-slice paste: AXValue confirmed in <strong>115–147 ms</strong>, slice ~771 ms, clipboard restored.</td>
+              </tr>
+              <tr>
+                <td class="compat-app" data-i18n-html="compat.r3.app">Finder.app <small>AppKit</small></td>
+                <td data-i18n="compat.r3.channel">Engine B · background AX + SCK</td>
+                <td class="center" data-i18n-html="compat.r3.bgRead"><span class="mark">✅</span></td>
+                <td class="center" data-i18n-html="compat.r3.bgWrite"><span class="mark">✅</span> (AX)</td>
+                <td class="center" data-i18n="compat.r3.slice">—</td>
+                <td data-i18n-html="compat.r3.evidence">7 AX nodes; screenshot <strong>1840×872</strong>; atomic-paste --dry-run <strong>2.76 ms</strong> with clipboard and focus restored.</td>
+              </tr>
+              <tr>
+                <td class="compat-app" data-i18n-html="compat.r4.app">BaiduNetdisk <small>BaiduNetdisk_mac</small></td>
+                <td data-i18n="compat.r4.channel">Engine B · native_coords</td>
+                <td class="center" data-i18n-html="compat.r4.bgRead"><span class="mark">⚠️</span> Capture only</td>
+                <td class="center" data-i18n-html="compat.r4.bgWrite"><span class="mark">❌</span></td>
+                <td class="center" data-i18n-html="compat.r4.slice"><span class="mark">✅</span></td>
+                <td data-i18n-html="compat.r4.evidence">No AXWindow; manual AX unlock returns <strong>-25205</strong> / <strong>-25208</strong>; app-level 132 nodes, readable=false. Background scroll/click <strong>0%</strong> diff; focus-without-raise <strong>0%</strong>. Micro-slice scroll <strong>1.214%</strong> diff (~772 ms slice); navigation click <strong>35.605%</strong>; prior frontmost restored.</td>
+              </tr>
+              <tr>
+                <td class="compat-app" data-i18n-html="compat.r5.app">Quark (夸克) <small>Closed UI shell</small></td>
+                <td data-i18n="compat.r5.channel">Engine B · native_coords</td>
+                <td class="center" data-i18n-html="compat.r5.bgRead"><span class="mark">⚠️</span> Capture only</td>
+                <td class="center" data-i18n-html="compat.r5.bgWrite"><span class="mark">❌</span></td>
+                <td class="center" data-i18n-html="compat.r5.slice"><span class="mark">✅</span></td>
+                <td data-i18n-html="compat.r5.evidence">No AXWindow; app-level 320 nodes (capped), readable=false. Background scroll/click <strong>0%</strong>; micro-slice scroll <strong>50.623%</strong> diff; dialog-close click <strong>80.652%</strong>; navigation clicks <strong>18.501%</strong> / <strong>0.079%</strong>; ~0.9–1.1 s per action; prior frontmost restored.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-hint" data-i18n="table.scrollHint">Scroll horizontally to see the full table →</p>
+
+        <div class="caveat-grid">
+          <div class="caveat" data-i18n-html="compat.c1"><strong>Electron background paste ❌:</strong> Gemini.app ignores directed background Cmd+V — use set-value, type, or AXPress for background edits, and atomic-paste --delivery micro-slice when a real paste is required.</div>
+          <div class="caveat" data-i18n-html="compat.c2"><strong>Closed UI shells ⚠️:</strong> apps with neither an AXWindow nor a CDP port still capture in the background, but writes need --delivery micro-slice, briefly switching foreground/Space for ~0.8–1.1 s before restoring. That is not zero-interruption.</div>
+          <div class="caveat" data-i18n-html="compat.c3"><strong>Display sleep / lock screen ⚠️:</strong> ScreenCaptureKit fails while the display sleeps (SCStreamError -3811), and AX trees hide normal windows on a locked screen. Scripts run caffeinate and report PARTIAL PASS + screen_locked.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== LESSONS ============================== -->
+    <section class="section section-rule" id="lessons" aria-labelledby="lessons-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="lessons.eyebrow">ENGINEERING DEEP DIVE</p>
+          <h2 id="lessons-title" data-i18n="lessons.title">Four hard-won engineering lessons.</h2>
+          <p class="section-lead" data-i18n="lessons.lead">Every fix below is in the shipped code and covered by the verification scripts. These are the problems that surfaced during live multi-app testing.</p>
+        </div>
+
+        <div class="lessons-grid">
+          <article class="lesson-card" data-num="01">
+            <span class="lesson-tag" data-i18n="lessons.l1.tag">MACOS 26 · SCREENCAPTUREKIT</span>
+            <h3 data-i18n="lessons.l1.title">Same-identity ScreenCaptureKit hang</h3>
+            <p data-i18n-html="lessons.l1.body">Multiple paradesk-native processes with the same binary identity calling SCScreenshotManager.captureImage on different windows at once could hang the capture path and trigger SWIFT TASK CONTINUATION MISUSE.</p>
+            <p class="fix" data-i18n-html="lessons.l1.fix"><strong>Fix:</strong> ScreenCapture.swift serializes only the critical capture section through a cross-process flock plus a timeout. AX reads, CDP calls, and dry-run operations still overlap — the cross-app run finished in 791.1 ms, still 2.67× faster than serial.</p>
+          </article>
+
+          <article class="lesson-card" data-num="02">
+            <span class="lesson-tag" data-i18n="lessons.l2.tag">ELECTRON · CLIPBOARD</span>
+            <h3 data-i18n="lessons.l2.title">Cmd+V swallowed; fixed delays race the clipboard</h3>
+            <p data-i18n-html="lessons.l2.body">Gemini.app ignored background directed Cmd+V and the field stayed empty. Early micro-slice defaults (settleMs=120, sliceMs=200) restored the clipboard before paste consumption, pasting stale text; longer fixed delays still failed with an image clipboard.</p>
+            <p class="fix" data-i18n-html="lessons.l2.fix"><strong>Fix:</strong> poll AXFocusedUIElement AXValue after paste (pasteConsumption=ax_focused_value, typically 115–147 ms) and snapshot/restore the full NSPasteboardItem set. Defaults are now settleMs=1000, sliceMs=1500; results report pasteConsumedConfirmed, pasteConsumeWaitMs, and clipboardContentMatchesOriginal.</p>
+          </article>
+
+          <article class="lesson-card" data-num="03">
+            <span class="lesson-tag" data-i18n="lessons.l3.tag">ACCESSIBILITY · AX TREE</span>
+            <h3 data-i18n="lessons.l3.title">Deep AX trees vs default index mismatch</h3>
+            <p data-i18n-html="lessons.l3.body">Gemini.app reply text sits at AX depth 9, so the default tree (maxDepth=8) never shows the leaf. Worse, click / set-value --index build indices from the default traversal, so indices taken from tree --max-depth 20 point at different nodes.</p>
+            <p class="fix" data-i18n-html="lessons.l3.fix"><strong>Rule:</strong> use tree --max-depth 20 --max-nodes 3000 for reading only, and take indices for index-based writes from the default tree output.</p>
+          </article>
+
+          <article class="lesson-card" data-num="04">
+            <span class="lesson-tag" data-i18n="lessons.l4.tag">CLOSED UI SHELLS · MICRO-SLICE</span>
+            <h3 data-i18n="lessons.l4.title">Closed shells ignore focus-without-raise</h3>
+            <p data-i18n-html="lessons.l4.body">BaiduNetdisk and Quark have no AXWindow; AX unlock returns -25205 (AXManualAccessibility unsupported) / -25208 (AXEnhancedUserInterface not implemented). Directed SLEventPostToPid / CGEventPostToPid input and SkyLight focus-without-raise reported success but changed 0 pixels.</p>
+            <p class="fix" data-i18n-html="lessons.l4.fix"><strong>Fix:</strong> micro-slice — activate, wait until the target is frontmost and on-screen (~120 ms settle; 40 ms was too short), send input via the global cghidEventTap, then restore and verify the prior frontmost app. Every result reports delivery, frontmostBefore/During/After, and focusSliceMs.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== QUICK START ============================== -->
+    <section class="section section-rule" id="quickstart" aria-labelledby="qs-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow blue" data-i18n="qs.eyebrow">QUICK START</p>
+          <h2 id="qs-title" data-i18n="qs.title">Clone, build, verify, connect.</h2>
+          <p class="section-lead" data-i18n="qs.lead">One repository, one local daemon, one persistent Swift helper. Everything can be verified on your own Mac before you trust a single number.</p>
+        </div>
+
+        <div class="req-row">
+          <span class="chip" data-i18n="qs.req.macos">macOS 14+ (tested 26.6.2)</span>
+          <span class="chip" data-i18n="qs.req.swift">Swift 6 toolchain (tested 6.3.3)</span>
+          <span class="chip" data-i18n="qs.req.node">Node.js 20+ (tested v23.10.0)</span>
+          <span class="chip" data-i18n="qs.req.chrome">Google Chrome (tested 159)</span>
+        </div>
+
+        <div class="qs-tabs" role="tablist" aria-label="Quick start examples">
+          <button class="qs-tab active" type="button" role="tab" id="qs-tab-build" aria-controls="qs-build" aria-selected="true" data-qs="build" data-i18n="qs.tab.build">Build &amp; Verify</button>
+          <button class="qs-tab" type="button" role="tab" id="qs-tab-mcp" aria-controls="qs-mcp" aria-selected="false" tabindex="-1" data-qs="mcp" data-i18n="qs.tab.mcp">MCP Config</button>
+          <button class="qs-tab" type="button" role="tab" id="qs-tab-skill" aria-controls="qs-skill" aria-selected="false" tabindex="-1" data-qs="skill" data-i18n="qs.tab.skill">Agent Skill</button>
+          <button class="qs-tab" type="button" role="tab" id="qs-tab-cli" aria-controls="qs-cli" aria-selected="false" tabindex="-1" data-qs="cli" data-i18n="qs.tab.cli">CLI Examples</button>
+        </div>
+
+        <div class="qs-panels">
+          <div class="qs-panel active" id="qs-build" role="tabpanel" aria-labelledby="qs-tab-build">
+            <p class="qs-caption" data-i18n="qs.build.caption">Build the TypeScript CLI/daemon and the Swift 6 native helper, run the test suite, then verify the benchmark claims on your own Mac.</p>
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-title">build-and-verify.sh</span>
+                <button class="copy-btn" type="button" data-copy="#code-build" aria-label="Copy code">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre tabindex="0"><code id="code-build" data-code-key="code.build"># Requirements: macOS 14+, Swift 6 toolchain, Node.js 20+, Google Chrome
+npm install
+npm run build:all        # tsc -> dist/ + Swift release helper
+npm test                 # 25 Vitest specs across 5 files
+
+# Verify on your own machine (local pages/windows, isolated socket)
+npm run verify:chrome           # 3 parallel background tabs -> ~2.95x, 0 focus changes
+npm run verify:cross-app        # Chrome tab + Gemini + Finder -> ~2.67x
+npm run verify:e2e-interactive  # 2 AppKit windows + 1 Chrome tab -> ~2.43x
+
+# Optional: Chrome CDP on 9222 with a dedicated profile
+curl -s http://127.0.0.1:9222/json/version
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  --remote-debugging-port=9222 --user-data-dir="$HOME/.paradesk/chrome-profile"</code></pre>
+            </div>
+            <p class="qs-note" data-i18n-html="qs.build.note"><strong>macOS TCC permissions:</strong> grant your terminal and paradesk-native Accessibility (AX tree reads, AXPress, AXSetValue, directed input) and Screen Recording (ScreenCaptureKit capture) under System Settings → Privacy &amp; Security. Missing permissions return structured JSON with a non-zero exit code.</p>
+          </div>
+
+          <div class="qs-panel" id="qs-mcp" role="tabpanel" aria-labelledby="qs-tab-mcp">
+            <p class="qs-caption" data-i18n="qs.mcp.caption">paradesk mcp is a dependency-free stdio JSON-RPC 2.0 server. Replace the path with your checkout — or use "command": "paradesk", "args": ["mcp"] after npm link.</p>
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-title">mcp.json</span>
+                <button class="copy-btn" type="button" data-copy="#code-mcp" aria-label="Copy code">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre tabindex="0"><code id="code-mcp">{
+  "mcpServers": {
+    "paradesk": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/to/paradesk/dist/cli/index.js", "mcp"]
+    }
+  }
+}</code></pre>
+            </div>
+            <p class="qs-note" data-i18n="qs.mcp.toolsLabel">Exposed MCP tools:</p>
+            <div class="tool-chips">
+              <span class="tool-chip">paradesk_status</span>
+              <span class="tool-chip">paradesk_browser_open</span>
+              <span class="tool-chip">paradesk_browser_action</span>
+              <span class="tool-chip">paradesk_browser_close</span>
+              <span class="tool-chip">paradesk_probe_app</span>
+              <span class="tool-chip">paradesk_native_apps</span>
+              <span class="tool-chip">paradesk_native_windows</span>
+              <span class="tool-chip">paradesk_native_tree</span>
+              <span class="tool-chip">paradesk_native_screenshot</span>
+              <span class="tool-chip">paradesk_native_action</span>
+            </div>
+          </div>
+
+          <div class="qs-panel" id="qs-skill" role="tabpanel" aria-labelledby="qs-tab-skill">
+            <p class="qs-caption" data-i18n="qs.skill.caption">The repository ships a portable Agent Skill with channel routing, workflows, and a complete CLI/MCP reference. Install it into the shared local skills directory.</p>
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-title">install-skill.sh</span>
+                <button class="copy-btn" type="button" data-copy="#code-skill" aria-label="Copy code">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre tabindex="0"><code id="code-skill" data-code-key="code.skill">npm install && npm run build:all && npm link
+
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/paradesk" ~/.agents/skills/paradesk</code></pre>
+            </div>
+            <p class="qs-note" data-i18n-html="qs.skill.note">The skill lives at <code>skills/paradesk/SKILL.md</code>; <code>references/cli-and-mcp.md</code> has the full command and MCP reference.</p>
+          </div>
+
+          <div class="qs-panel" id="qs-cli" role="tabpanel" aria-labelledby="qs-tab-cli">
+            <p class="qs-caption" data-i18n="qs.cli.caption">Daemon telemetry, channel probing, Engine A browser sessions, Engine B native actions, and guarded micro-slice delivery.</p>
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-title">paradesk-cli.sh</span>
+                <button class="copy-btn" type="button" data-copy="#code-cli" aria-label="Copy code">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre tabindex="0"><code id="code-cli" data-code-key="code.cli"># Daemon telemetry and channel routing
+paradesk status --json
+paradesk probe-app --app Gemini --json
+
+# Engine A — owned background Chrome tabs
+paradesk browser open https://example.com --worker worker-a --ttl 300000
+paradesk browser act &lt;sessionId&gt; snapshot
+paradesk browser act &lt;sessionId&gt; screenshot --out /tmp/shot.png --format png
+
+# Engine B — native AX + ScreenCaptureKit
+paradesk native windows --app Gemini --json
+paradesk native tree --pid &lt;pid&gt; --window-id &lt;wid&gt; --max-depth 6 --max-nodes 200
+paradesk native screenshot --window-id &lt;wid&gt; --out /tmp/gemini.png --format png
+
+# Guarded micro-slice dry-run (clipboard + focus restored)
+paradesk native atomic-paste --pid &lt;pid&gt; --window-id &lt;wid&gt; --text 'hello' --dry-run --human-idle-ms 0</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== SECURITY & LIMITATIONS ============================== -->
+    <section class="section section-rule" id="security" aria-labelledby="sec-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="sec.eyebrow">SECURITY &amp; LIMITATIONS</p>
+          <h2 id="sec-title" data-i18n="sec.title">Explicit guarantees. Explicit boundaries.</h2>
+          <p class="section-lead" data-i18n="sec.lead">Paradesk reports what actually happened — delivery mode, focus transitions, clipboard state, and structured errors. Nothing is hidden behind a success exit code.</p>
+        </div>
+
+        <div class="split-grid">
+          <div class="panel-card">
+            <h3>
+              <span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.5l5 2v3.6c0 3.2-2.1 5.6-5 6.9-2.9-1.3-5-3.7-5-6.9V3.5l5-2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 8l1.7 1.7L10.6 6.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span data-i18n="sec.security.title">Security model</span>
+            </h3>
+            <ul class="panel-list">
+              <li data-i18n-html="sec.s1"><strong>Strict tab ownership.</strong> Engine A only operates on targetIds created by Target.createTarget for its own session; any other target is refused with a structured error. Sessions clean up on close, TTL expiry, daemon shutdown, or signal.</li>
+              <li data-i18n-html="sec.s2"><strong>Read-only by default.</strong> Verification scripts list apps/windows, read AX trees, capture screenshots, and run atomic-* --dry-run. Live writes ran only with explicit authorization on harmless reversible controls.</li>
+              <li data-i18n-html="sec.s3"><strong>Human-first input yield.</strong> Atomic micro-slice actions check HID idle time via CGEventSource.secondsSinceLastEventType; if you are active they wait up to --human-idle-ms (default 1500 ms) and otherwise abort with human_active.</li>
+              <li data-i18n-html="sec.s4"><strong>Clipboard &amp; focus restore.</strong> Micro-slice snapshots the frontmost app and full pasteboard, then reports clipboardRestored, clipboardContentMatchesOriginal, and focusRestored. --dry-run restores the clipboard without sending key events.</li>
+              <li data-i18n-html="sec.s5"><strong>Safe error contract.</strong> Failures are structured (window_not_found, wait_timeout, human_active, screen_locked, permission_denied, …) with non-zero exit codes; private frameworks are dlsym-probed, never hard-linked.</li>
+            </ul>
+          </div>
+
+          <div class="panel-card limits">
+            <h3>
+              <span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.8l5.7 10.4H2.3L8 1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6v3.2M8 11.2v.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+              <span data-i18n="sec.limits.title">Known limitations</span>
+            </h3>
+            <ul class="panel-list">
+              <li data-i18n-html="sec.l1"><strong>ScreenCaptureKit concurrency.</strong> Same-identity captures serialize through flock and an in-process async gate; only the capture critical section blocks, so AX/CDP/dry-run overlap.</li>
+              <li data-i18n-html="sec.l2"><strong>Display sleep &amp; locked screen.</strong> ScreenCaptureKit fails while the display sleeps (SCStreamError -3811) and AX hides normal windows when locked; scripts report PARTIAL PASS + screen_locked.</li>
+              <li data-i18n-html="sec.l3"><strong>Closed UI shells.</strong> Apps without AXWindow or CDP (BaiduNetdisk, Quark) need --delivery micro-slice for writes, briefly changing foreground focus (~0.8–1.1 s) before restoring.</li>
+              <li data-i18n-html="sec.l4"><strong>Electron background paste.</strong> Tested Electron apps ignore directed background Cmd+V; use set-value / type / AXPress, or atomic-paste --delivery micro-slice with AX consumption confirmation.</li>
+              <li data-i18n-html="sec.l5"><strong>AX index stability.</strong> Indices from a deep tree traversal do not match the default traversal used by click / set-value --index — deep trees are read-only.</li>
+              <li data-i18n-html="sec.l6"><strong>Persistent screenshot gate.</strong> paradesk-native serve serializes in-process captures with an async gate; other commands dispatch concurrently inside the persistent process.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================== FOOTER ============================== -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top" aria-label="Paradesk home" data-i18n-aria="nav.home">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <rect width="64" height="64" rx="14" fill="#0f151d" stroke="#2b3a4c"/>
+              <rect x="11" y="14" width="42" height="8" rx="4" fill="#ff5c00"/>
+              <rect x="11" y="28" width="30" height="8" rx="4" fill="#38bdf8"/>
+              <rect x="11" y="42" width="38" height="8" rx="4" fill="#2b3a4c"/>
+            </svg>
+            <span>PARADESK<span class="brand-dot">.</span></span>
+          </a>
+          <p data-i18n="footer.tagline">Parallel desktop execution for multi-agent workflows on macOS. Background Chrome tabs over CDP, a persistent Swift 6 native helper, per-window locks, and adaptive micro-timeslicing.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="footer.docsTitle">DOCS</h4>
+          <a href="https://github.com/Zoybzo/paradesk/blob/main/README.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.readmeEn">README (English)</a>
+          <a href="https://github.com/Zoybzo/paradesk/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.readmeZh">简体中文 README</a>
+          <a href="https://github.com/Zoybzo/paradesk/blob/main/skills/paradesk/SKILL.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.skill">Agent Skill</a>
+          <a href="#compatibility" data-i18n="footer.compat">Compatibility Matrix</a>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="footer.projectTitle">PROJECT</h4>
+          <a href="https://github.com/Zoybzo/paradesk" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/Zoybzo/paradesk/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">Issues &amp; PRs</a>
+          <a href="https://github.com/Zoybzo/paradesk/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footer.licenseLink">License (MITNC-1.0)</a>
+          <a href="#top" data-i18n="footer.backTop">Back to top ↑</a>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span data-i18n="footer.licenseLine">MIT + NO CLAUDE License (MITNC-1.0) · © 2026 Zoybzo</span>
+        <span data-i18n="footer.built">Zero-dependency static site · no CDN, no trackers.</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

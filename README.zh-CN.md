@@ -22,6 +22,7 @@
     <a href="#真实应用兼容矩阵">兼容性</a> ·
     <a href="#cli-与-mcp">CLI 与 MCP</a> ·
     <a href="#agent-skill">Agent Skill</a> ·
+    <a href="https://zoybzo.github.io/paradesk/">官网</a> ·
     <a href="./README.md">English</a>
   </p>
 </div>
