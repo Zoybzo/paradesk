@@ -1,58 +1,138 @@
-# Paradesk
+<div align="center">
+  <img src="./docs/assets/hero-banner.svg" alt="Paradesk — parallel desktop execution engine for multi-agent workflows on macOS" width="100%" />
 
-English | [简体中文](./README.zh-CN.md)
+  <p><strong>Parallel desktop execution for multi-agent workflows on macOS.</strong><br />
+  Background Chrome tabs over CDP, a persistent Swift 6 native helper, per-window locks, and adaptive micro-timeslicing.<br />
+  No focus fights. No duplicate VMs. No fabricated numbers.</p>
 
-A parallel desktop execution engine for multi-agent workflows on macOS: Chrome CDP multi-tab control, a persistent Swift 6 native helper, per-window locking, and micro-timeslicing. No focus fights.
+  <p>
+    <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&amp;logoColor=white" />
+    <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&amp;logoColor=white" />
+    <img alt="Node 20+" src="https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&amp;logoColor=white" />
+    <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-D97757" />
+    <img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-2563EB" />
+  </p>
 
-Paradesk (v0.2) gives each worker its own session for controlling background Chrome tabs and native macOS windows through one local daemon. Workers can drive web pages and desktop apps at the same time without grabbing the user's foreground window or clobbering the clipboard. Licensed under **MIT + NO CLAUDE License (MITNC-1.0)**; see [License](#license).
+  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-## Highlights
+  <p>
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#verified-benchmarks">Benchmarks</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#real-world-app-compatibility">Compatibility</a> ·
+    <a href="#cli--mcp">CLI &amp; MCP</a> ·
+    <a href="#agent-skill">Agent Skill</a> ·
+    <a href="./README.zh-CN.md">简体中文</a>
+  </p>
+</div>
 
-- **Engine A: Chrome / Electron CDP tabs in parallel.** Reuses the running Chrome (default `http://127.0.0.1:9222`). Each worker session gets its own background tab via `Target.createTarget({ background: true })`, with focus emulation and lifecycle keep-alive re-injected after navigation. `ownedTargets` strictly tracks each session's tab and never touches existing tabs. Includes background `upload-file` (`DOM.setFileInputFiles`, no macOS file dialog) and `press-key` (`Input.dispatchKeyEvent`).
-- **Engine B: native macOS concurrency.** A standalone Swift 6 binary, `paradesk-native`, provides window discovery (`CGWindowListCopyWindowInfo`), background capture of occluded windows via `ScreenCaptureKit`, AX tree reads and semantic actions via `AXUIElement`, window-directed `CGEvent` input, runtime-probed SkyLight `SLEventPostToPid`, and adaptive micro-slice clipboard/focus restore with human-first HID yield. It also ships a persistent `paradesk-native serve` NDJSON mode that removes per-call cold starts.
-- **Channel probing.** `paradesk probe-app --app <name|bundleId>` checks CDP, AX readability (including manual AX unlock attempts), and recommends `cdp`, `native_ax`, or `native_coords`.
-- **One local interface.** Unix-socket daemon `paradeskd`, CLI `paradesk`, and a dependency-free stdio JSON-RPC 2.0 MCP server `paradesk mcp`.
+---
+
+**Paradesk** (v0.2) gives each worker its own session for controlling background Chrome tabs and native macOS windows through one local daemon. Workers drive web pages and desktop apps at the same time without grabbing the user's foreground window or clobbering the clipboard. Licensed **MIT + NO CLAUDE (MITNC-1.0)** — see [License](#license).
+
+## Why Paradesk?
+
+Most computer-use agents assume one active desktop: one foreground window, one pointer, one clipboard, one task at a time. Running several agents then means serializing their work or letting them fight over focus.
+
+VMs solve isolation by duplicating the machine — and with it duplicate logins, duplicate app state, and heavier setup. Paradesk keeps the real desktop but uses channels that do not require foreground ownership whenever the target supports them, and states plainly when a target does not:
+
+- **Chrome / Electron tabs over CDP.** Background tabs (`Target.createTarget({ background: true })`) with focus emulation and lifecycle keep-alive re-injection. Genuinely parallel, zero focus changes.
+- **Native apps with an accessibility tree.** Background AX reads and actions plus `ScreenCaptureKit` captures, with no window activation.
+- **Closed UI shells that ignore background input.** A short, explicit **micro-slice** (`activate → input → restore`) bounded by a global lock and human-idle detection. Reported as `delivery: "micro-slice"` with `focusSliceMs`, never disguised as background work.
+
+| Capability | Traditional single-focus CUA | macOS VMs (Tart / Lume) | **Paradesk** |
+| --- | :---: | :---: | :---: |
+| Same-app browser concurrency | ❌ Serialized on one foreground window | ✅ Separate VM, separate Chrome | ✅ **Parallel background CDP tabs in the host Chrome** (3 tabs, 2.95×) |
+| Native background reads | ⚠️ Often needs foreground/visible window | ✅ Inside each VM | ✅ AX tree + `ScreenCaptureKit` on occluded windows, no activation |
+| Native background writes | ❌ Drives the foreground window | ✅ Inside each VM | ⚠️ Real background AX on Electron (`Gemini.app`); ~0.8–1.1s micro-slice on closed shells |
+| Existing logins | ✅ Host session | ❌ Fresh login per VM | ✅ Host session: existing cookies, apps, and accounts |
+| Focus stealing | ❌ Owns the foreground | ✅ None on the host | ✅ **0 focus changes in all background runs**; micro-slice briefly activates, then restores |
+| Host RAM & disk | Low | High — a full OS image per VM | Low — one daemon + one persistent Swift helper |
+| Apple 2-VM cap | Not applicable | ❌ Capped at 2 concurrent macOS VMs | ✅ No VM cap; writes serialize only per `pid:windowId` |
+
+> Honest scope: Paradesk is not a sandbox and does not make every app background-controllable. The [compatibility matrix](#real-world-app-compatibility) shows exactly where each channel works on the verified machine — and where it does not.
+
+## Verified Benchmarks
+
+![Paradesk verified benchmarks](./docs/assets/benchmark.svg)
+
+Measured on an unlocked desktop: **macOS 26.6.2 (arm64)**, **Swift 6.3.3**, **Node v23.10.0**, **Chrome 159.0.8154.110**. Every figure is copied from a repeated run of the scripts in `scripts/`.
+
+| Scenario | Parallel run | Serial baseline | Speedup | Focus samples / changes |
+| --- | ---: | ---: | ---: | :---: |
+| Chrome 3-Tab (`verify:chrome`) | **1303.9 ms** wall | 3844.2 ms | **2.95×** | 31 / **0** |
+| Cross-App (`verify:cross-app`) | **791.1 ms** wall | 1693.8 ms | **2.67×** | 22 / **0** |
+| Interactive E2E (`verify:e2e-interactive`) | **829.29 ms** wall | 2016.05 ms | **2.43×** | 115 / **0** |
+| Persistent helper RPC vs oneshot spawn | **1.82 ms** median | 69.36 ms median | **38.11×** | — (5 samples each) |
+
+- **Chrome 3-Tab** — three workers drive three owned background tabs concurrently: `maxConcurrent=3`, wall 1303.9 ms, serial sum 3844.2 ms (2540.3 ms saved). Existing tab count and IDs unchanged (2 before, 2 after); all 3 owned tabs closed; screenshots 2400×1770.
+- **Cross-App** — one Chrome background tab plus `Gemini.app` and `Finder.app`: `limitations=[]`, wall 791.1 ms, concurrent work 633.7 ms, serial sum 1693.8 ms. Clipboard verified consistent afterward.
+- **Interactive E2E** — two separate-PID `ParadeskTestWindow` instances plus one Chrome background tab doing real input: native `set-value`, `click` ×3, `scroll`, `press-key`, screenshot, Chrome DOM marker and file upload. Window state stayed isolated; the clipboard (29 chars) was unchanged; clipboard restore verified for the dry-run paste.
+- **Persistent helper RPC** — the same `atomic-paste --dry-run` end-to-end call costs a 1.82 ms median through `paradesk-native serve` (1.96 / 1.82 / 1.45 / 1.55 / 1.83 ms) versus 69.36 ms median with per-call spawn (69.36 / 70.83 / 66.33 / 72.16 / 64.35 ms) — **38.11× faster**, about 67.5 ms saved per call.
+
+Artifacts from verification runs go to the gitignored `.paradesk-test-artifacts/` directory. If the display is asleep or the screen is locked, capture is unavailable (`SCStreamError -3811`) and `verify:cross-app` reports `PARTIAL PASS` with `screen_locked` instead of pretending success.
 
 ## Architecture
 
-```text
-  Worker A / Worker B / Worker C        MCP clients (Claude / Codex / Orca ...)
-            |                                      | stdio JSON-RPC 2.0
-            v                                      v
-        paradesk CLI  ---------------------->  paradesk mcp
-            | HTTP over Unix socket (autostart daemon)
-            v
-   paradeskd  (default: ~/.paradesk/paradesk.sock, env PARADESK_SOCKET)
-     |- Session lifecycle: TTL expiry + heartbeat renewal -> close owned tab
-     |- LockManager
-     |    |- withWindowLock(pid:windowId): same-window writes serialize, different windows run in parallel
-     |    |- read commands (windows/tree/screenshot/wait/...) take NO write lock
-     |    |- withMicroSliceLock(): global mutex for atomic-* micro-slice actions only
-     |
-     |- Engine A: CDP WebSocket client (src/engines/cdp)
-     |    GET /json/version -> webSocketDebuggerUrl
-     |    Target.createTarget(background) -> attachToTarget(flatten)
-     |    Emulation.setFocusEmulationEnabled(true)
-     |    Page.setWebLifecycleState('active')
-     |    Page.frameNavigated -> re-inject focus emulation
-     |    DOM.setFileInputFiles(owned tab) / Input.dispatchKeyEvent(owned tab)
-     |    ownedTargets: Map<sessionId, targetId>  <- strict ownership guard
-     |
-     |- Probe: src/engines/probe.ts -> probe-app (CDP port + AX readability + channel)
-     |
-     `- Engine B: paradesk-native (Swift 6, native/ParadeskNative)
-          |- NativeBridge: persistent `paradesk-native serve` NDJSON (default) | oneshot fallback
-          |- WindowDiscovery: CGWindowListCopyWindowInfo(.optionAll) + NSWorkspace
-          |- ScreenCapture: SCShareableContent + SCContentFilter(desktopIndependentWindow:)
-          |                  + SCScreenshotManager.captureImage (occluded windows, no activate)
-          |- Accessibility: AXManualAccessibility/AXEnhancedUserInterface auto-unlock + AX tree/AXPress/AXSetValue
-          |- Input: directed CGEvent mouse / click / scroll / press-key + CGEventPostToPid
-          |          runtime dlsym SkyLight SLEventPostToPid / _SLPSSetFrontProcessWithOptions
-          |- Wait: read-only poll for AX text or window title (no lock, no focus steal)
-          `- Atomic: micro-slice save/restore of frontmost app + full NSPasteboard item snapshot
+```mermaid
+flowchart TB
+    subgraph clients["Workers & clients"]
+        W["Worker A / Worker B / Worker C"]
+        M["MCP clients<br/>Claude · Codex · Orca …"]
+    end
+
+    CLI["paradesk CLI"]
+    MCP["paradesk mcp<br/>stdio JSON-RPC 2.0"]
+
+    subgraph daemon["paradeskd — one Unix-socket daemon"]
+        S["Sessions<br/>TTL · heartbeat renewal · owned tab cleanup"]
+        L["LockManager<br/>per-window FIFO write locks · read lock-free · global micro-slice mutex"]
+    end
+
+    subgraph engineA["Engine A — CDP"]
+        CDP["src/engines/cdp<br/>owned background tabs · focus emulation · keep-alive"]
+    end
+
+    P["probe-app<br/>CDP port · AX readability · recommended channel"]
+
+    subgraph engineB["Engine B — paradesk-native (Swift 6)"]
+        BR["NativeBridge<br/>persistent NDJSON serve · oneshot fallback"]
+        NAT["WindowDiscovery · ScreenCaptureKit<br/>AXUIElement · CGEvent / SkyLight · NSPasteboard"]
+    end
+
+    subgraph targets["Target apps"]
+        CH["Chrome tabs"]
+        GA["Gemini.app"]
+        FI["Finder.app"]
+        BD["BaiduNetdisk / Quark"]
+    end
+
+    W --> CLI
+    M --> MCP
+    CLI -->|"HTTP over Unix socket · autostart"| S
+    MCP -->|"HTTP over Unix socket"| S
+    S --> L
+    L --> CDP
+    L --> BR
+    S --> P
+    CDP -->|"DevTools Protocol"| CH
+    BR --> NAT
+    NAT -->|"AX + ScreenCaptureKit (background)"| GA
+    NAT -->|"AX + ScreenCaptureKit (background)"| FI
+    NAT -->|"background capture · micro-slice input"| BD
+    P -.-> GA
 ```
 
-### Repository layout
+**Locking model in one paragraph.** Read commands (`windows`, `apps`, `frontmost`, `tree`, `screenshot`, `wait`, browser reads) take no write lock; screenshot capture is serialized only in its critical section (cross-process `flock` and an in-process async gate in `serve`). Native writes (`click`, `set-value`, `type`, `scroll`, `press-key`) serialize per `pid:windowId` and run in parallel across windows. `atomic-paste` / `atomic-hotkey` take the window lock plus the global micro-slice mutex. Chrome CDP tabs never take a native window lock.
+
+### Session & isolation guarantees
+
+- **Strict tab ownership.** Engine A creates tabs with `Target.createTarget({ background: true })`, tracks them in `ownedTargets`, and refuses to act on any other target with a structured error. Sessions expire by TTL or heartbeat renewal and close owned tabs on close, expiry, or daemon shutdown.
+- **Channel probing.** `paradesk probe-app --app <name|bundleId>` checks the CDP port, AX readability (including manual AX unlock attempts), and recommends `cdp`, `native_ax`, or `native_coords` before a worker commits to a strategy.
+- **One local interface.** `paradeskd` (default `~/.paradesk/paradesk.sock`), the `paradesk` CLI, and a dependency-free stdio JSON-RPC 2.0 MCP server.
+
+<details>
+<summary><strong>Repository layout</strong></summary>
 
 ```text
 src/
@@ -60,7 +140,7 @@ src/
   errors.ts                    # ParadeskError + stable error codes
   engines/cdp/client.ts        # CDP WebSocket client: id/sessionId multiplexing + events
   engines/cdp/manager.ts       # owned background tabs, actions, TTL cleanup, re-injection
-  engines/native/bridge.ts     # persistent `paradesk-native serve` NDJSON bridge (oneshot via PARADESK_NATIVE_MODE=oneshot)
+  engines/native/bridge.ts     # persistent paradesk-native serve NDJSON bridge (oneshot fallback)
   engines/probe.ts             # probe-app: CDP port / AX readability + recommendedChannel
   daemon/lock-manager.ts       # per-window FIFO write locks, global micro-slice lock, stats
   daemon/server.ts             # Unix-socket HTTP JSON API + session manager + /status telemetry
@@ -71,7 +151,7 @@ src/
 native/ParadeskNative/
   Package.swift
   Sources/ParadeskNative/
-    ParadeskNativeMain.swift   # argument parsing + JSON envelope + `serve` subcommand
+    ParadeskNativeMain.swift   # argument parsing + JSON envelope + serve subcommand
     Serve.swift                # persistent NDJSON stdio server: concurrent dispatch + screenshot gate
     WindowDiscovery.swift      # CGWindowListCopyWindowInfo + NSWorkspace
     ScreenCapture.swift        # ScreenCaptureKit background screenshot + macOS 26 capture mutex
@@ -84,7 +164,7 @@ native/ParadeskNative/
 scripts/
   verify-chrome-parallel.ts    # 3 concurrent background-tab workers on real Chrome
   verify-cross-app.ts          # Chrome background tab + native screenshots/AX/dry-run concurrency
-  verify-e2e-interactive.ts    # real interactive E2E: 2 background AppKit windows + 1 Chrome background tab
+  verify-e2e-interactive.ts    # real interactive E2E: 2 background AppKit windows + 1 Chrome tab
 skills/paradesk/
   SKILL.md                     # portable Agent Skill (channel routing, workflows)
   references/cli-and-mcp.md    # CLI and MCP quick reference
@@ -96,110 +176,114 @@ test/
   probe.test.ts                # app alias/underscore matching, app-level fallback when no AX window
 ```
 
-## Why Paradesk?
+</details>
 
-Most computer-use agents assume one active desktop: one foreground window, one mouse cursor, one clipboard, one task at a time. Running several agents then means either serializing their work or letting them fight over focus and pasteboards.
+## Real-World App Compatibility
 
-VMs solve isolation by duplicating the machine, which also means duplicate logins, duplicate app state, and heavier setup. Paradesk takes a different route: share the real desktop, but use channels that do not need foreground ownership whenever the target supports them.
+Every row was exercised on the reference machine with harmless, reversible actions. `✅` verified, `⚠️` works with a stated trade-off, `❌` not supported on that channel.
 
-- Web apps in Chrome run in background tabs over CDP. They are genuinely parallel and do not change foreground focus.
-- Native apps that expose a normal accessibility tree run through background AX actions and `ScreenCaptureKit` captures, also without stealing focus.
-- Apps that ignore background input fall back to a short micro-slice: activate, send input, restore the previous app. Paradesk reports this explicitly (`delivery`, `frontmostBefore/During/After`, `focusRestored`) instead of pretending it was background work.
-- Every write is serialized per `pid:windowId`, while reads and writes across different windows run concurrently. Clipboard and foreground changes are protected by a global micro-slice lock and human-idle detection.
+| App | Channel | Background read | Background write | Micro-slice write | Evidence & caveats |
+| --- | --- | :---: | :---: | :---: | --- |
+| **Chrome** (`159.0.8154.110`) | Engine A, CDP | ✅ | ✅ | — | 3 owned background tabs, **2.95×**; 31 focus samples, 0 changes; background `upload-file` via `DOM.setFileInputFiles` (no file dialog), `press-key` via `Input.dispatchKeyEvent`. |
+| **Gemini.app** (`com.google.GeminiMacOS`, Electron) | Engine B, `native_ax` | ✅ | ✅ | ✅ | AXWindow tree readable (181 nodes in probe). Background `set-value`: **0.215%** pixel diff; background `type`: **0.118%**; `AXPress` new chat: **64.752%** — frontmost unchanged. Background `Cmd+V` is swallowed (**0%** diff, clipboard restored ~141 ms). Micro-slice paste: AXValue confirms consumption in **115–147 ms**, slice ~771 ms, clipboard restored. |
+| **Finder.app** | Engine B, background AX + SCK | ✅ | ✅ (AX) | — | 7 AX nodes, screenshot 1840×872, `atomic-paste --dry-run` 2.76 ms with clipboard and focus restored. |
+| **BaiduNetdisk** (`BaiduNetdisk_mac`) | Engine B, `native_coords` | ⚠️ Capture only | ❌ | ✅ | No `AXWindow`; manual AX unlock returns `-25205` / `-25208`; app-level 132 nodes, `readable=false`. Background scroll/click **0%** diff; `focus-without-raise` **0%**. Micro-slice scroll: **1.214%** diff (~772 ms slice); harmless navigation click: **35.605%**; prior frontmost restored. |
+| **Quark** (夸克) | Engine B, `native_coords` | ⚠️ Capture only | ❌ | ✅ | No `AXWindow`; app-level 320 nodes (capped), `readable=false`. Background scroll/click **0%**; micro-slice scroll **50.623%** diff; dialog-close click **80.652%**; navigation clicks **18.501%** / **0.079%**; ~0.9–1.1 s per action; prior frontmost restored. |
 
-It is not a sandbox and it does not make every app background-controllable. The verified matrix below shows where each channel works on this machine, including where it does not.
+- **Electron background paste ❌:** `Gemini.app` ignores directed `Cmd+V` in the background — use `set-value`, `type`, or `AXPress` for background edits, and `atomic-paste --delivery micro-slice` when a real paste is required.
+- **Closed UI shells ⚠️:** apps with neither an `AXWindow` nor a CDP port still capture in the background, but writes require `--delivery micro-slice`, which briefly activates the target (switching foreground/Space for ~0.8–1.1 s) and then restores the previous app. That is **not zero-interruption**; `focus-without-raise` was probed and is not reliable on these apps.
+- **Display sleep / lock screen ⚠️:** `ScreenCaptureKit` fails while the display sleeps (`SCStreamError -3811`), and AX trees hide normal windows on a locked screen. The scripts run `caffeinate -d -u -t 240`; a locked run reports `PARTIAL PASS` + `screen_locked`.
 
-## Verified Real-World Matrix
+## Engineering Deep Dive
 
-Measured on macOS 26.6.2 (arm64), Swift 6.3.3, Node v23.10.0, Chrome 159.0.8154.110, with the desktop unlocked. Numbers come from the scripts in `scripts/` and the live-app tests recorded in [README.zh-CN.md](./README.zh-CN.md). No synthetic timing figures.
+Four hard problems surfaced during live multi-app testing; each fix is in the shipped code and covered by the verification scripts.
 
-| Target | Channel | Result | Evidence |
-| --- | --- | --- | --- |
-| Chrome background tabs (3 workers) | Engine A (CDP) | **2.95x** speedup, true parallel | Wall clock 1303.9ms vs serial sum 3844.2ms; `maxConcurrent=3`; 31 focus samples, 0 changes; existing 2 tabs untouched; 3 owned tabs closed |
-| Cross-app: Chrome tab + `Gemini.app` + Finder | Engine A + Engine B (AX / ScreenCaptureKit) | **2.67x** speedup, full PASS | Wall clock 791.1ms, concurrent work 633.7ms, serial sum 1693.8ms; 22 focus samples, 0 changes; clipboard restored; `limitations=[]` |
-| Interactive E2E: 2 AppKit test windows + 1 Chrome tab | Engine A + Engine B | **2.43x** speedup, true overlap | Wall clock 829.29ms vs serial sum 2016.05ms; `maxConcurrent=3`; 115 focus samples, 0 changes; isolated window state; zero leftovers |
-| Persistent vs oneshot helper | `paradesk-native serve` vs spawn per call | **38.11x** faster RPC | `atomic-paste --dry-run` median **1.82ms** persistent vs **69.36ms** oneshot (5 samples each), about 67.54ms saved per call |
-| `Gemini.app` | Engine B, pure background AX | **0 focus steal** for AX actions | Background `set-value` pixel diff 0.215%, background `type` 0.118%; AXPress new chat diff 64.752%; frontmost unchanged; `probe-app` reads native AXWindow tree (181 nodes, `recommendedChannel=native_ax`) |
-| `Gemini.app` background `Cmd+V` | Engine B, `atomic-paste` background | Fails on Electron | Input stays empty, pixel diff 0%; clipboard restored in ~141ms. Use `set-value` / `type` instead |
-| `Gemini.app` real paste | Engine B, `atomic-paste --delivery micro-slice` | Works with AX consumption check | AXValue confirms paste in ~115ms; full clipboard restored; `durationMs≈256ms`, `focusSliceMs≈771ms`; prior frontmost app restored |
-| `Finder.app` | Engine B, background AX + ScreenCaptureKit | Works in background | 7 AX nodes, screenshot 1840x872 in cross-app run, `atomic-paste --dry-run` 2.76ms with clipboard and focus restored |
-| `BaiduNetdisk` (`BaiduNetdisk_mac`) | Engine B | Background writes swallowed; `micro-slice` works | Background scroll and click: 0% pixel diff. `micro-slice` scroll: 1.214% diff, focus slice ~772ms (about 0.8s); harmless navigation click 35.605% diff; prior frontmost restored |
-| `Quark` | Engine B | Background writes swallowed; `micro-slice` works | Background scroll and click: 0% pixel diff. `micro-slice` scroll: 50.623% diff; dialog close / navigation clicks 80.652% / 18.501%; about 0.9-1.1s per action; prior frontmost restored |
+### 1. macOS 26 ScreenCaptureKit same-identity hang
 
-Honest limitation: `Gemini.app` is the only tested third-party app exposing a native `AXWindow` tree, so pure background AX writes work there with 0 focus change. `BaiduNetdisk` and `Quark` do not expose `AXWindow` and ignore background directed input, so writes require a micro-slice that briefly activates the target (switching Space/foreground) for about 0.8-1.1s and then restores the previous app. That is not zero-interruption. `focus-without-raise` was also tested and is not a reliable alternative on those apps. Screenshots remain background-only for all of them.
+Multiple `paradesk-native` processes with the same binary identity calling `SCScreenshotManager.captureImage` on different windows at the same time could hang the capture path and trigger `SWIFT TASK CONTINUATION MISUSE`. **Fix:** `ScreenCapture.swift` serializes only the critical capture section through a cross-process `flock` plus a timeout. AX reads, CDP calls, and dry-run operations still overlap with captures — the cross-app run finished in 791.1 ms despite serialized captures, still 2.67× faster than serial.
 
-## Hard-Won Engineering Lessons
+### 2. Electron swallows `Cmd+V`; fixed paste delays race the clipboard
 
-1. **macOS 26 ScreenCaptureKit same-identity hang.** Multiple `paradesk-native` processes with the same binary identity calling `SCScreenshotManager.captureImage` on different windows at once can hang the capture path and trigger `SWIFT TASK CONTINUATION MISUSE`. `ScreenCapture.swift` serializes only the actual capture critical section with a cross-process `flock` and a timeout. AX tree reads, CDP calls, and dry-run work still overlap with captures. The cross-app run finished in 791.1ms because of this, still 2.67x faster than the serial sum.
-2. **Electron swallows background `Cmd+V`, and fixed paste delays race.** With background delivery, `Gemini.app` ignored directed `Cmd+V`: the field stayed empty and the clipboard was restored normally. Early micro-slice defaults (`settleMs=120`, `sliceMs=200`) restored the clipboard before the paste was consumed, so the old clipboard text got pasted instead. Bumping fixed delays helped only for plain text and failed again when the clipboard held an image. The fix polls the focused element's `AXValue` after paste (`pasteConsumption=ax_focused_value`, typically 115-147ms) and restores a full `NSPasteboardItem` snapshot, preserving images and rich content. Defaults are now `settleMs=1000` and `sliceMs=1500`; results include `pasteConsumedConfirmed`, `pasteConsumeWaitMs`, and `clipboardContentMatchesOriginal`.
-3. **Deep AX trees break index assumptions.** Gemini reply text sits at AX depth 9, so default `tree` (`maxDepth=8`) never shows the leaf. Worse, `click` / `set-value --index` collect indices using the default traversal, so indices from `tree --max-depth 20` point at different nodes. Use `tree --max-depth 20 --max-nodes 3000` only for reading; use default `tree` indices for index-based writes.
-4. **Closed UI clients ignore `focus-without-raise`.** `BaiduNetdisk` and `Quark` are Electron/Qt-style custom shells without an `AXWindow`. Directed `SLEventPostToPid` / `CGEventPostToPid` clicks and scrolls returned success but changed 0 pixels. The SkyLight `focus-without-raise` path was also unreliable: only the title bar reacted and asynchronous activation shifted focus. The workable path is `micro-slice`: `NSRunningApplication.activate(.activateAllWindows)`, wait until the target is frontmost and its window is on-screen (about 120ms settle; 40ms was too short), send input through the global `cghidEventTap`, then restore and verify the prior frontmost app.
+With background delivery, `Gemini.app` ignored directed `Cmd+V`: the field stayed empty and the clipboard restored normally. Early micro-slice defaults (`settleMs=120`, `sliceMs=200`) restored the clipboard *before* the paste was consumed, pasting the old clipboard text. Increasing fixed delays only worked for plain text and failed again with an image clipboard. **Fix:** poll the focused element's `AXValue` after paste (`pasteConsumption=ax_focused_value`, typically 115–147 ms) and snapshot/restore the full `NSPasteboardItem` set, preserving images and rich content. Defaults are now `settleMs=1000`, `sliceMs=1500` (dry-run keeps a 50 ms budget); results report `pasteConsumedConfirmed`, `pasteConsumeWaitMs`, and `clipboardContentMatchesOriginal`.
+
+### 3. Deep AX trees vs default index mismatch
+
+`Gemini.app` reply text sits at **AX depth 9**, so the default tree (`maxDepth=8`) never shows the leaf. Worse, `click` / `set-value --index` build indices from the default traversal, so indices taken from `tree --max-depth 20` point at different nodes. **Fix / rule:** use `tree --max-depth 20 --max-nodes 3000` for reading only, and take indices from the default `tree` output for index-based writes.
+
+### 4. Closed UI shells ignore `focus-without-raise`
+
+`BaiduNetdisk` and `Quark` are custom UI shells without an `AXWindow`; they return `-25205` (`AXManualAccessibility` unsupported) / `-25208` (`AXEnhancedUserInterface` not implemented). Directed `SLEventPostToPid` / `CGEventPostToPid` clicks and scrolls and the SkyLight `focus-without-raise` path reported success but changed **0 pixels** (only the title bar reacted, plus asynchronous focus drift). **Fix:** `micro-slice` — `NSRunningApplication.activate(.activateAllWindows)`, wait until the target is frontmost and its window is on-screen (~120 ms settle; 40 ms was too short), send input via the global `cghidEventTap`, then restore the prior frontmost app and verify (`focusRestored`). Every result reports `delivery`, `frontmostBefore/During/After`, and `focusSliceMs`.
 
 ## Quick Start
 
-Requirements:
-
-- macOS 14+ (tested on macOS 26.6.2 arm64)
-- Swift 6 toolchain (`/usr/bin/swift`, tested with Swift 6.3.3)
-- Node.js 20+ (tested with Node v23.10.0); only runtime dependency is `ws`
-- Chrome with remote debugging enabled:
+**Requirements:** macOS 14+ (tested on macOS 26.6.2 arm64) · Swift 6 toolchain (`/usr/bin/swift`, tested with 6.3.3) · Node.js 20+ (tested with v23.10.0; the only runtime dependency is `ws`) · Google Chrome.
 
 ```sh
-# If Chrome already exposes CDP on 9222, skip this
+# 0. Optional: check whether Chrome already exposes CDP on 9222
 curl -s http://127.0.0.1:9222/json/version
 
-# Otherwise start it with a dedicated profile
+#    If not, start Chrome with a dedicated debugging profile
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
   --remote-debugging-port=9222 --user-data-dir="$HOME/.paradesk/chrome-profile"
 ```
 
-Grant macOS TCC permissions to your terminal and `paradesk-native` under System Settings -> Privacy & Security:
+**macOS TCC permissions** — grant your terminal and `paradesk-native` under *System Settings → Privacy & Security*:
 
-- **Accessibility**: AX tree reads, `AXPress`, `AXSetValue`, directed input.
-- **Screen Recording**: `ScreenCaptureKit` window capture.
+- **Accessibility** — AX tree reads, `AXPress`, `AXSetValue`, directed input.
+- **Screen Recording** — `ScreenCaptureKit` window capture.
 
-Missing permissions return structured JSON errors such as `{"ok":false,"error":{"code":"permission_denied","message":"..."}}` with a non-zero exit code instead of crashing or hanging. Check with `paradesk native permissions`.
-
-Install, build, and test:
+Missing permissions return structured JSON (`{"ok":false,"error":{"code":"permission_denied","message":"..."}}`) with a non-zero exit code instead of crashing or hanging. Verify with `paradesk native permissions`.
 
 ```sh
 npm install
-npm run build:all     # tsc -> dist/ + swift build -c release -> dist/bin/paradesk-native and paradesk-test-window
-npm test              # Vitest unit tests
+npm run build:all     # tsc -> dist/ + swift build -c release -> dist/bin/paradesk-native & paradesk-test-window
+npm test              # Vitest: 25 tests across 5 files
+npm link              # optional: puts paradesk / paradeskd on PATH (package.json bin)
 ```
 
-`package.json` exposes `bin: { paradesk, paradeskd }`. Run `node dist/cli/index.js ...` directly or `npm link` to put `paradesk` / `paradeskd` on your PATH.
-
-### Verify it yourself (one-command demos)
-
-The verification scripts are the easiest way to see the engine work on your own machine. They use local test pages/windows and a temporary Unix socket; they do not touch existing Chrome tabs or user app content. The cross-app script briefly runs `caffeinate -d -u -t 240` so ScreenCaptureKit is not blocked by display sleep.
+**Verify on your own machine (one command each).** The scripts use local test pages/windows and an isolated temporary Unix socket; they never touch existing Chrome tabs or user app content.
 
 ```sh
-npm run verify:chrome           # 3 parallel background Chrome tabs; expect ~2.95x and 0 focus changes
-npm run verify:cross-app        # Chrome tab + Gemini.app + Finder read-only concurrency; expect ~2.67x
-npm run verify:e2e-interactive  # 2 native test windows + 1 Chrome tab doing real input, upload, scroll, wait; expect ~2.43x
+npm run verify:chrome           # 3 parallel background Chrome tabs       -> expect ~2.95×, 0 focus changes
+npm run verify:cross-app        # Chrome tab + Gemini.app + Finder reads   -> expect ~2.67×, limitations=[]
+npm run verify:e2e-interactive  # 2 AppKit test windows + 1 Chrome tab    -> expect ~2.43×, isolated window state
 ```
 
-Recorded runs on an unlocked desktop: `verify:chrome` 1303.9ms wall / 3844.2ms serial sum (2.95x), `verify:cross-app` 791.1ms wall / 1693.8ms serial sum (2.67x) with `limitations=[]`, `verify:e2e-interactive` 829.29ms wall / 2016.05ms serial sum (2.43x) with persistent helper RPC at 1.82ms median vs 69.36ms oneshot. Artifacts go to the gitignored `.paradesk-test-artifacts/` directory. If the desktop is locked, screenshots and AX fail and `verify:cross-app` reports `screen_locked` with `PARTIAL PASS`; unlock and rerun for full focus-stability evidence.
+Unlock the desktop for full evidence; the scripts already run `caffeinate -d -u -t 240`. Artifacts land in gitignored `.paradesk-test-artifacts/`.
 
-Environment variables:
-
-| Variable | Default | Purpose |
+| Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `PARADESK_SOCKET` | `~/.paradesk/paradesk.sock` | Daemon Unix socket path (useful for test isolation) |
+| `PARADESK_SOCKET` | `~/.paradesk/paradesk.sock` | Daemon Unix socket path (test isolation) |
 | `PARADESK_CDP_URL` | `http://127.0.0.1:9222` | Default Chrome CDP endpoint |
 | `PARADESK_NATIVE_BIN` | `dist/bin/paradesk-native`, then `.build/release` | Explicit Swift helper path |
-| `PARADESK_NATIVE_MODE` | `persistent` | `persistent` reuses `paradesk-native serve`; `oneshot` spawns per call for benchmarks or debugging |
+| `PARADESK_NATIVE_MODE` | `persistent` | `persistent` reuses `paradesk-native serve`; `oneshot` spawns per call for benchmarks/debugging |
+
+### MCP configuration
+
+`paradesk mcp` is a dependency-free stdio JSON-RPC 2.0 server supporting `initialize`, `notifications/initialized`, `tools/list`, `tools/call`, and `ping`. Replace the path with your checkout, or use `"command": "paradesk", "args": ["mcp"]` after `npm link`:
+
+```json
+{
+  "mcpServers": {
+    "paradesk": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/to/paradesk/dist/cli/index.js", "mcp"]
+    }
+  }
+}
+```
+
+Tools: `paradesk_status`, `paradesk_browser_open`, `paradesk_browser_action`, `paradesk_browser_close`, `paradesk_probe_app`, `paradesk_native_apps`, `paradesk_native_windows`, `paradesk_native_tree`, `paradesk_native_screenshot`, `paradesk_native_action`.
 
 ## CLI & MCP
 
-Global flags: `--json`, `--socket <path>`, `--cdp-url <url>`. `paradesk` starts `paradeskd` on demand. Manage it with `paradesk daemon start|status|stop`.
+Global flags: `--json`, `--socket <path>`, `--cdp-url <url>`. `paradesk` starts `paradeskd` on demand; manage it with `paradesk daemon start|status|stop`.
 
 ```sh
-# Daemon and telemetry: sessions / ownedTabs / active ops / lock stats / micro-slice latency / CDP and native status
+# Daemon telemetry: sessions / ownedTabs / active ops / lock stats / micro-slice latency / CDP & native status
 paradesk status --json
 
-# Engine A: background tabs
+# Engine A: owned background tabs
 paradesk browser open https://example.com --worker worker-a --ttl 300000
 paradesk browser act <sessionId> navigate --url https://example.com
 paradesk browser act <sessionId> snapshot
@@ -238,34 +322,17 @@ paradesk probe-app --app Gemini
 paradesk probe-app --app BaiduNetdisk_mac --json
 ```
 
-For the complete command list, flags, and JSON fields, see [skills/paradesk/references/cli-and-mcp.md](./skills/paradesk/references/cli-and-mcp.md). `paradesk-native serve` can also be driven manually over NDJSON:
+`paradesk-native serve` can also be driven directly over NDJSON (one JSON request per line, one response line per request):
 
 ```sh
 printf '%s\n' '{"id":"1","command":"frontmost","args":[]}' | dist/bin/paradesk-native serve
 ```
 
-### MCP configuration
-
-`paradesk mcp` is a minimal stdio JSON-RPC 2.0 MCP server supporting `initialize`, `notifications/initialized`, `tools/list`, `tools/call`, and `ping`. Replace the path with your checkout, or use `"command": "paradesk", "args": ["mcp"]` after `npm link`:
-
-```json
-{
-  "mcpServers": {
-    "paradesk": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/to/paradesk/dist/cli/index.js", "mcp"]
-    }
-  }
-}
-```
-
-Exposed tools: `paradesk_status`, `paradesk_browser_open`, `paradesk_browser_action`, `paradesk_browser_close`, `paradesk_probe_app`, `paradesk_native_apps`, `paradesk_native_windows`, `paradesk_native_tree`, `paradesk_native_screenshot`, `paradesk_native_action`.
+For every command, flag, and JSON field, see **[skills/paradesk/references/cli-and-mcp.md](./skills/paradesk/references/cli-and-mcp.md)**.
 
 ## Agent Skill
 
-The repository ships a portable Agent Skill at [`skills/paradesk/SKILL.md`](./skills/paradesk/SKILL.md), with channel routing and workflows, plus [`references/cli-and-mcp.md`](./skills/paradesk/references/cli-and-mcp.md).
-
-Install it into the shared local skills directory:
+The repository ships a portable Agent Skill at **[skills/paradesk/SKILL.md](./skills/paradesk/SKILL.md)** (channel routing and workflows) with [`references/cli-and-mcp.md`](./skills/paradesk/references/cli-and-mcp.md). Install it into the shared local skills directory:
 
 ```sh
 npm install && npm run build:all && npm link
@@ -274,23 +341,33 @@ mkdir -p ~/.agents/skills
 ln -s "$(pwd)/skills/paradesk" ~/.agents/skills/paradesk
 ```
 
-## Security & Safety Boundaries
+## Security Model
 
-- **Strict tab ownership.** Engine A only operates on `targetId`s created by `Target.createTarget` for its own session. It refuses other targets with a structured error. Sessions clean up on close, TTL expiry, daemon shutdown, or signal. Tests only read `/json/list` to confirm existing tab count and IDs.
-- **Read-only by default.** The verification scripts only list apps/windows, read AX trees, capture screenshots, and run `atomic-* --dry-run` against user apps. Write tests against live third-party apps were run only with explicit authorization, on harmless reversible controls, and never touched files, accounts, payments, or destructive actions. `--dry-run` writes and restores the clipboard and sends no real key events.
-- **Human-first input yield.** Atomic micro-slice actions check HID idle time via `CGEventSource.secondsSinceLastEventType`. If the user is active, they wait up to `--human-idle-ms` (default 1500ms, bounded by a grace window) and otherwise abort with `human_active` instead of interrupting.
-- **Clipboard and focus restore.** Micro-slice actions snapshot the frontmost app and the full pasteboard, restore both, and report whether verification succeeded (`clipboardRestored`, `clipboardContentMatchesOriginal`, `focusRestored`).
-- **No network during tests.** Verification uses isolated temporary Unix sockets and local HTTP servers. Test artifacts are gitignored and cleaned up.
+- **Strict tab ownership.** Engine A only operates on `targetId`s created by `Target.createTarget` for its own session; any other target is refused with a structured error. Sessions clean up on close, TTL expiry, daemon shutdown, or signal. Tests only read `/json/list` to confirm existing tab count and IDs.
+- **Read-only by default.** Verification scripts only list apps/windows, read AX trees, capture screenshots, and run `atomic-* --dry-run` against user apps. Live third-party write tests were run only with explicit authorization, on harmless reversible controls, and never touched files, accounts, payments, or destructive actions.
+- **Human-first input yield.** Atomic micro-slice actions check HID idle time via `CGEventSource.secondsSinceLastEventType`. If the user is active they wait up to `--human-idle-ms` (default 1500 ms, bounded by a grace window) and otherwise abort with `human_active` instead of interrupting.
+- **Clipboard and focus restore.** Micro-slice actions snapshot the frontmost app and the full pasteboard, restore both, and report verification (`clipboardRestored`, `clipboardContentMatchesOriginal`, `focusRestored`). `--dry-run` writes and restores the clipboard without sending key events.
+- **Safe error contract.** Failures are structured (`window_not_found`, `wait_timeout`, `human_active`, `screen_locked`, `permission_denied`, …) with non-zero exit codes; no private frameworks are hard-linked (`SLEventPostToPid` is `dlsym`-probed at runtime).
+- **No network during tests.** Verification uses isolated temporary Unix sockets and local HTTP servers; artifacts are gitignored and cleaned up.
 
 ## Known Limitations
 
-- **macOS 26 ScreenCaptureKit concurrency.** Same-identity concurrent captures are serialized across processes with `flock`; only the image capture critical section is serialized, so AX/CDP/dry-run still overlap. Higher screenshot concurrency would require separately signed helper copies, which is out of scope for this MVP.
-- **Display sleep and lock screen.** ScreenCaptureKit fails while the display sleeps (`SCStreamError -3811`), and AX trees do not expose normal windows on a locked screen. Scripts use `caffeinate` to avoid or wake display sleep; locked runs report `PARTIAL PASS` with `screen_locked`.
-- **Closed UI shells.** Apps without an `AXWindow` and without a CDP port (tested: `BaiduNetdisk`, `Quark`) require `--delivery micro-slice` for writes, which briefly changes foreground focus. `focus-without-raise` is probed and reported honestly, but is not reliable for them.
-- **Electron background paste.** Background directed `Cmd+V` is ignored by Electron apps tested here. Use `set-value`/`type`/`AXPress` for background input, or `atomic-paste --delivery micro-slice` for real paste with AX consumption confirmation.
-- **AX index stability.** Indices from a deep `tree` traversal do not match the default traversal used by `click`/`set-value --index`. Use deep trees for reading only.
-- **Persistent screenshot gate.** `paradesk-native serve` serializes in-process captures with an async gate; cross-process captures still use `flock`. Other commands run concurrently inside the persistent process.
+- **ScreenCaptureKit concurrency.** Same-identity concurrent captures are serialized with `flock`; only the capture critical section is serialized, so AX/CDP/dry-run overlap. Higher screenshot concurrency would need separately signed helper copies — out of scope for this MVP.
+- **Display sleep and locked screen.** `ScreenCaptureKit` fails while the display sleeps (`SCStreamError -3811`) and AX trees do not expose normal windows on a locked screen; scripts use `caffeinate` and report `PARTIAL PASS` + `screen_locked` rather than faking results.
+- **Closed UI shells.** Apps without an `AXWindow` or CDP port (`BaiduNetdisk`, `Quark`) require `--delivery micro-slice` for writes, briefly changing foreground focus (~0.8–1.1 s) before restoring the previous app.
+- **Electron background paste.** Tested Electron apps ignore directed background `Cmd+V`; use `set-value` / `type` / `AXPress`, or `atomic-paste --delivery micro-slice` with AX consumption confirmation.
+- **AX index stability.** Indices from a deep `tree` traversal do not match the default traversal used by `click` / `set-value --index`; use deep trees for reading only.
+- **Persistent screenshot gate.** `paradesk-native serve` serializes in-process captures with an async gate (cross-process still uses `flock`); other commands dispatch concurrently inside the persistent process.
 
 ## License
 
-This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**. See [`LICENSE`](./LICENSE) for the full terms (`Copyright (c) 2026 Zoybzo`). `package.json` uses the SPDX identifier `LicenseRef-MITNC-1.0`. Read the full terms before use, modification, or distribution.
+**MIT + NO CLAUDE License (MITNC-1.0)** — see [`LICENSE`](./LICENSE) (`Copyright (c) 2026 Zoybzo`, SPDX `LicenseRef-MITNC-1.0`). It grants MIT terms while excluding Anthropic PBC and affiliates from all rights; redistribution and derivative works must remain under Section 2 as written. Read the full terms before use, modification, or distribution.
+
+## Contributing
+
+Issues and pull requests are welcome at [github.com/Zoybzo/paradesk](https://github.com/Zoybzo/paradesk).
+
+- Run `npm test` (25 Vitest specs) and any affected `npm run verify:*` script before opening a PR; include the command output or a committed log summary rather than estimated numbers.
+- Keep benchmark claims traceable to a recorded run and a script in `scripts/`; never add synthetic timings or omit failing scenarios from the compatibility matrix.
+- New native channels should probe capabilities (`probe-app`) and report `delivery`, focus transitions, and clipboard status honestly. Do not add destructive actions to verification scripts.
+- Contributions are accepted under MITNC-1.0; by submitting a PR you agree your changes may be distributed under the same license.

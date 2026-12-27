@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 456" width="1200" height="456" role="img" aria-labelledby="benchTitle benchDesc">
+  <title id="benchTitle">Paradesk verified benchmarks</title>
+  <desc id="benchDesc">Measured speedups: Chrome 3-Tab 2.95x (1304 ms wall vs 3844 ms serial), Cross-App 2.67x (791 ms vs 1694 ms), Interactive E2E 2.43x (829 ms vs 2016 ms), and persistent helper RPC 38.11x faster than oneshot spawn (1.82 ms vs 69.36 ms).</desc>
+  <defs>
+    <linearGradient id="benchBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111a24"/>
+      <stop offset="0.5" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#0a0e13"/>
+    </linearGradient>
+    <radialGradient id="benchGlowBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="benchGlowOrange" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff5c00" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#ff5c00" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="benchEdge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5c00"/>
+      <stop offset="0.42" stop-color="#ff5c00" stop-opacity="0.2"/>
+      <stop offset="0.62" stop-color="#38bdf8" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="blueBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0b5f8a"/>
+      <stop offset="0.45" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <linearGradient id="orangeBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5c00"/>
+      <stop offset="1" stop-color="#ff9a5c"/>
+    </linearGradient>
+    <pattern id="benchGrid32" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#1a2430" stroke-width="1"/>
+    </pattern>
+    <pattern id="benchGrid128" width="128" height="128" patternUnits="userSpaceOnUse">
+      <path d="M128 0H0V128" fill="none" stroke="#202c3a" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="benchGridFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+    <mask id="benchGridMask">
+      <rect x="1" y="1" width="1198" height="454" fill="url(#benchGridFade)"/>
+    </mask>
+    <clipPath id="benchCard">
+      <rect x="0.5" y="0.5" width="1199" height="455" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <!-- Card background -->
+  <g clip-path="url(#benchCard)">
+    <rect width="1200" height="456" fill="url(#benchBg)"/>
+    <ellipse cx="250" cy="20" rx="560" ry="230" fill="url(#benchGlowBlue)"/>
+    <ellipse cx="1110" cy="400" rx="360" ry="190" fill="url(#benchGlowOrange)"/>
+    <g mask="url(#benchGridMask)">
+      <rect width="1200" height="456" fill="url(#benchGrid32)"/>
+      <rect width="1200" height="456" fill="url(#benchGrid128)"/>
+    </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="455" rx="16" fill="none" stroke="#232f3d"/>
+  <rect x="14" y="0" width="1172" height="2" fill="url(#benchEdge)"/>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- Header -->
+    <text x="48" y="46" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" letter-spacing="1.9" fill="#ff5c00">VERIFIED BENCHMARKS · REAL HARDWARE</text>
+    <text x="48" y="81" font-size="26" font-weight="700" fill="#f0f6fc">Measured speedups, not synthetic numbers.</text>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#7d8590" text-anchor="end">
+      <text x="1152" y="52">macOS 26.6.2 (arm64) · Swift 6.3.3 · Node v23.10.0</text>
+      <text x="1152" y="72">Chrome 159.0.8154.110 · unlocked desktop</text>
+    </g>
+
+    <!-- Chart grid: 1x, 2x, 3x -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#5f6b7a">
+      <line x1="586.7" y1="112" x2="586.7" y2="278" stroke="#1f2b39" stroke-width="1" stroke-dasharray="3 5"/>
+      <line x1="823.3" y1="112" x2="823.3" y2="278" stroke="#1f2b39" stroke-width="1" stroke-dasharray="3 5"/>
+      <line x1="1060" y1="112" x2="1060" y2="278" stroke="#28374a" stroke-width="1" stroke-dasharray="3 5"/>
+      <text x="586.7" y="296" text-anchor="middle">1×</text>
+      <text x="823.3" y="296" text-anchor="middle">2×</text>
+      <text x="1060" y="296" text-anchor="middle">3×</text>
+    </g>
+
+    <!-- Row 1: Chrome 3-Tab -->
+    <text x="48" y="134" font-size="17" font-weight="700" fill="#f0f6fc">Chrome 3-Tab</text>
+    <text x="48" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#8b949e">1304 ms wall vs 3844 ms serial</text>
+    <rect x="350" y="124" width="710" height="24" rx="6" fill="#141c26" stroke="#1f2b39"/>
+    <rect x="350" y="124" width="698.2" height="24" rx="6" fill="url(#blueBar)"/>
+    <rect x="350" y="124" width="698.2" height="10" rx="5" fill="#ffffff" opacity="0.08"/>
+    <circle cx="1048.2" cy="136" r="4" fill="#e0f2fe"/>
+    <text x="1152" y="142" text-anchor="end" font-size="27" font-weight="800" fill="#f0f6fc">2.95×</text>
+
+    <!-- Row 2: Cross-App -->
+    <text x="48" y="194" font-size="17" font-weight="700" fill="#f0f6fc">Cross-App</text>
+    <text x="48" y="212" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#8b949e">791 ms wall vs 1694 ms serial</text>
+    <rect x="350" y="184" width="710" height="24" rx="6" fill="#141c26" stroke="#1f2b39"/>
+    <rect x="350" y="184" width="631.9" height="24" rx="6" fill="url(#blueBar)"/>
+    <rect x="350" y="184" width="631.9" height="10" rx="5" fill="#ffffff" opacity="0.08"/>
+    <circle cx="981.9" cy="196" r="4" fill="#e0f2fe"/>
+    <text x="1152" y="202" text-anchor="end" font-size="27" font-weight="800" fill="#f0f6fc">2.67×</text>
+
+    <!-- Row 3: Interactive E2E -->
+    <text x="48" y="254" font-size="17" font-weight="700" fill="#f0f6fc">Interactive E2E</text>
+    <text x="48" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#8b949e">829 ms wall vs 2016 ms serial</text>
+    <rect x="350" y="244" width="710" height="24" rx="6" fill="#141c26" stroke="#1f2b39"/>
+    <rect x="350" y="244" width="575.1" height="24" rx="6" fill="url(#blueBar)"/>
+    <rect x="350" y="244" width="575.1" height="10" rx="5" fill="#ffffff" opacity="0.08"/>
+    <circle cx="925.1" cy="256" r="4" fill="#e0f2fe"/>
+    <text x="1152" y="262" text-anchor="end" font-size="27" font-weight="800" fill="#f0f6fc">2.43×</text>
+
+    <!-- Divider -->
+    <line x1="48" y1="312" x2="1152" y2="312" stroke="#1f2b39"/>
+
+    <!-- Persistent vs Oneshot RPC -->
+    <text x="48" y="336" font-size="16" font-weight="700" fill="#f0f6fc">Persistent helper vs oneshot spawn</text>
+    <text x="768" y="336" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#7d8590">median RPC · 5 samples each</text>
+
+    <text x="48" y="359" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#c9d1d9">persistent serve</text>
+    <text x="860" y="359" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#ff7a2f">1.82 ms</text>
+    <rect x="48" y="364" width="720" height="14" rx="5" fill="#141c26" stroke="#1f2b39"/>
+    <rect x="48" y="364" width="18.2" height="14" rx="5" fill="url(#orangeBar)"/>
+    <circle cx="66.2" cy="371" r="3" fill="#ffe4d1"/>
+
+    <text x="48" y="403" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#c9d1d9">oneshot spawn</text>
+    <text x="860" y="403" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#f0f6fc">69.36 ms</text>
+    <rect x="48" y="408" width="720" height="14" rx="5" fill="#141c26" stroke="#1f2b39"/>
+    <rect x="48" y="408" width="693.6" height="14" rx="5" fill="#415670"/>
+    <rect x="48" y="408" width="693.6" height="5" rx="2.5" fill="#ffffff" opacity="0.06"/>
+
+    <!-- RPC callout -->
+    <rect x="888.5" y="306.5" width="263" height="111" rx="12" fill="#111923" stroke="#3a2a22"/>
+    <rect x="888.5" y="306.5" width="263" height="111" rx="12" fill="none" stroke="#ff5c00" stroke-opacity="0.45"/>
+    <text x="1020" y="328" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" letter-spacing="1.5" fill="#8b949e">PERSISTENT VS ONESHOT</text>
+    <text x="1020" y="368" text-anchor="middle" font-size="40" font-weight="800" fill="#ff7a2f">38.11×</text>
+    <text x="1020" y="387" text-anchor="middle" font-size="13" font-weight="600" fill="#f0f6fc">faster RPC</text>
+    <text x="1020" y="404" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#7d8590">~67.5 ms saved per call</text>
+
+    <!-- Footer -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#5f6b7a">
+      <text x="48" y="441">Source: scripts/verify-chrome-parallel.ts · verify-cross-app.ts · verify-e2e-interactive.ts</text>
+      <text x="1152" y="441" text-anchor="end" fill="#7d8590">github.com/Zoybzo/paradesk</text>
+    </g>
+  </g>
+</svg>
